@@ -1,7 +1,7 @@
 import { Field } from './Field'
 import { ArrowLeft,ArrowRight,ArrowUp,ArrowDown,RotateCw,RotateCcw,Hand,Fingerprint,Scan,MousePointerClick,ChevronsLeft,ChevronsRight,AudioLines,MousePointer2,Box } from 'lucide-react'
 import { Health } from './Monitor'
-import { eventTitle, timeline, progress, live } from '../lib/signals'
+import { eventId, outputNote, eventTitle, timeline, progress, live } from '../lib/signals'
 import { useEffect, useMemo, useState } from 'react'
 import {
   AlertTriangle,
@@ -133,7 +133,9 @@ function RawPanel({ latest, latestEvent }: { latest: RecordEnvelope | null; late
 
 function GestureBadge({latest, event, state}:{latest:RecordEnvelope|null;event:RecordEnvelope|null;state:ScopeState}) {
   const policy = event ? semanticsOf(event).policy : null
-  const id=event?.frame?.gesture_id ?? (event ? semanticsOf(event).raw_gesture?.id : '')
+  const id=event ? eventId(event) ?? semanticsOf(event).raw_gesture?.id : ''
+  const note=event ? outputNote(event) : ''
+  const raw=event?.frame?.gesture_code
   const icons: Record<string,typeof ArrowRight> = {
     flick_lr:ArrowRight,flick_rl:ArrowLeft,flick_du:ArrowUp,flick_ud:ArrowDown,circle_cw:RotateCw,circle_ccw:RotateCcw,
     double_tap:MousePointerClick,tap:MousePointerClick,touch:Fingerprint,approach:Hand,hover:Scan,
@@ -147,11 +149,11 @@ function GestureBadge({latest, event, state}:{latest:RecordEnvelope|null;event:R
     <div className="panel-heading"><h2>手势识别</h2><span className={'listen'+(live(state)?' on':'')}>{status}</span></div>
     <div className="result-core" key={event?.host_ms??0}>
       <div className="medallion"><Icon size={49} strokeWidth={1.75}/></div>
-      <strong>{['conflict','quality_blocked','cooldown_blocked'].includes(policy?.decision??'')?'拦截 · ':''}{event ? eventTitle(event) : '等待手势'}</strong>
-      <span>{event ? '最近一次 · '+fmtMs(event.host_ms)+' · '+(reason[policy?.reason??'']??policy?.decision_label??'事件') : '识别后将在这里显示结果'}</span>
+      <strong>{event ? eventTitle(event) : '等待手势'}</strong>
+      <span>{event?.frame?.clipping?'削顶 · ':''}{event ? '最近一次 · '+fmtMs(event.host_ms)+' · '+(note?'raw '+(raw??'—')+(raw===1?' · 芯片拒识':raw && raw>=2 && raw<=7?' · 芯片候选':' · 原始事件'):(reason[policy?.reason??'']??policy?.decision_label??'事件')) : '识别后将在这里显示结果'}</span>
     </div>
-    <div className="result-action"><span><MousePointer2 size={17}/>{policy?.decision==='state'?'状态变化':policy?.mirror_only===false?'键鼠模式':'动作预览'}</span>
-    <b>{policy?.action.code?policy.action.label:policy?.decision_label??'—'}</b></div>
+    <div className="result-action"><span><MousePointer2 size={17}/>{note?'输出状态':policy?.decision==='state'?'状态变化':policy?.mirror_only===false?'键鼠模式':'动作预览'}</span>
+    <b style={note?{color:'#ffca7a'}:undefined}>{note || (policy?.action.code?policy.action.label:policy?.decision_label??'—')}</b></div>
   </article>
 }
 
@@ -182,7 +184,7 @@ function EventFeed({ events }: { events: RecordEnvelope[] }) {
                   <span className="event-meta">raw {frame.gesture_code ?? 0} · touch {sem.touch?.hex ?? '—'} · seq {frame.seq ?? '—'}</span>
                 </div>
                 <div className="event-side">
-                  <span className={`decision-pill ${tone}`}>{sem.policy?.action.code?sem.policy.action.label:sem.policy?.decision_label??'未知'}</span>
+                  <span className={`decision-pill ${tone}`}>{outputNote(record) || (sem.policy?.action.code?sem.policy.action.label:sem.policy?.decision_label??'未知')}</span>
                   <small>{fmtMs(record.host_ms)}</small>
                 </div>
               </div>
@@ -266,9 +268,19 @@ export default function LiveView({ state, samples, events, findings, scenarios, 
   const field=recent.filter(r=>Number(r.frame?.output_mask)&16).length
   const clipped=recent.filter(r=>r.frame?.clipping).length
   const valid=recent.filter(r=>r.frame?.position_valid).length
+  const stats=state.stream.latest_stats
+  const direction=events.slice(-30).reverse().find(e=>Number(e.frame?.gesture_code)>=2 && Number(e.frame?.gesture_code)<=7)
   const failed=state.firmware.failed_steps.at(-1)
-  const problem=failed || (recent.length>0 && !valid)
+  const chipEvents=events.filter(e=>Number(e.frame?.gesture_code)>=1 && Number(e.frame?.gesture_code)<=7)
+  const garbage=chipEvents.filter(e=>e.frame?.gesture_code===1).length
+  const paired=chipEvents.filter(e=>e.frame?.position_valid && e.frame.xyz).length
+  const guesses=chipEvents.filter(e=>e.frame?.policy?.decision==='path_candidate').length
+  const problem=failed || (recent.length>0 && !valid) || !!recent.at(-1)?.frame?.clipping
   const xyz=latest?.frame?.position_valid ? latest.frame.xyz : null
+  const near=latestEvent && !latestEvent.frame?.position_valid ? data.slice().reverse().find(r=>{
+    const ms=Number(latestEvent.frame?.t_ms)-Number(r.frame?.t_ms)
+    return r.frame?.boot_id===latestEvent.frame?.boot_id && r.frame?.position_valid && r.frame.xyz && ms>=0 && ms<=250
+  }) : null
   return (
     <div className="view-stack live-view">
       <div className="panel source-bar">
@@ -300,10 +312,14 @@ export default function LiveView({ state, samples, events, findings, scenarios, 
       </div>
       {state.source==='serial' && <div className={'serial-banner status-'+state.windows_port.status}>
         <span className="pulse-dot"/><strong>{state.windows_port.port}</strong>{state.windows_port.detail}</div>}
-      {state.source!=='idle' && (problem||state.source==='serial') && <div className="panel probe-card">
+      {state.source!=='idle' && (problem||state.source==='serial'||state.scenario==='clipping_demo') && <div className="panel probe-card">
         <div><strong>{failed?'初始化失败 · '+failed.step:recent.length?'定位检查 · 最近 '+recent.length+' 帧':'等待传感器数据'}</strong>
         <span>含 XYZ 字段 {field}　有效 {valid}　削顶 {clipped}　探测请求 / 失败 {String(state.stream.latest_stats.probes??'—')} / {String(state.stream.latest_stats.probe_errors??'—')}</span>
-        {problem&&<p>{failed?failed.message:!field?'数据包不含 XYZ 字段。核对板上固件版本和输出掩码 bit 4。':clipped?'出现削顶。移开手和金属物，断电重启，初始化期间保持感应区空置，再从远处慢慢靠近。':'已收到位置字段，但芯片未标记有效。手离开后复位，等初始化完成，再无遮挡从边缘缓慢移入。'}</p>}
+        {chipEvents.length>0 && <p>最近 {chipEvents.length} 条原始码 1–7　同帧 XYZ {paired}　芯片拒识 {garbage}（{(100*garbage/chipEvents.length).toFixed(1)}%）　轨迹补判候选 {guesses}</p>}
+        {stats.clipped_frames!=null && <p>本次开机累计　匹配 {String(stats.matched_frames)} 帧　有效定位 {String(stats.valid_frames)} 帧　削顶 {String(stats.clipped_frames)} 帧</p>}
+        {near && latestEvent && <p>上次事件无同帧定位 · 事件前 {Number(latestEvent.frame?.t_ms)-Number(near.frame?.t_ms)} ms 的实测 XYZ　{near.frame?.xyz?.join(' / ')}（历史点）</p>}
+        {direction && problem && <p>最近划动或画圈原始码　{direction.frame?.gesture_code} · {semanticsOf(direction).raw_gesture?.label} · {fmtMs(direction.host_ms)}　{outputNote(direction)}</p>}
+        {problem&&<p>{failed?failed.message:!field?'数据包不含 XYZ 字段。核对板上固件版本和输出掩码 bit 4。':clipped?'出现削顶。移开手和金属物，保持空场复位。静置 10 秒，观察削顶帧数是否继续增加，再从远处慢慢靠近。':'已收到位置字段，但芯片未标记有效。手离开后复位，等初始化完成，再无遮挡从边缘缓慢移入。'}</p>}
         </div>
         <button className="btn" disabled={!state.session_id} onClick={()=>downloadExport('/api/sessions/'+state.session_id+'/export/jsonl','GestureScope-'+state.session_id+'.jsonl.gz').catch(e=>onNotify(String(e),'error'))}>保存诊断数据</button>
       </div>}

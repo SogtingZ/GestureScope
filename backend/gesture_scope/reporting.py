@@ -9,7 +9,7 @@ LABELS["garbage"] = "算法拒识"
 
 
 def layer(rule):
-    if rule.startswith("POLICY_"):
+    if rule.startswith("POLICY_") or rule in ("CONFLICT","QUALITY_BLOCKED","CHIP_ONLY"):
         return "固件动作策略"
     if rule in ("UNMATCHED_FRAMES", "INIT_STEP_FAILURE", "NO_SCOPE_TELEMETRY", "PROTOCOL_VERSION_MISMATCH"):
         return "固件与协议"
@@ -31,12 +31,12 @@ def evidence(records):
     boot = next((f for f in reversed(frames) if f["type"] in ("hello", "heartbeat")), {})
     return {
         "device": {k:boot[k] for k in ("build_id","firmware_version","phase","init_step","init_status","init_message","init_code","probes","probe_errors","control") if k in boot},
-        "sensor_counters": {k:stats[k] for k in ("polls","transfer_not_ready","matched_frames","unmatched_frames","i2c_read_failures","short_reads","config_errors") if k in stats},
+        "sensor_counters": {k:stats[k] for k in ("polls","transfer_not_ready","matched_frames","unmatched_frames","i2c_read_failures","short_reads","config_errors","clipped_frames","valid_frames","probes","probe_errors") if k in stats},
         "trajectory_hints": dict(Counter(r["trajectory"]["class"] for r in records if r.get("trajectory"))),
         "events_with_xyz": sum(f.get("position_valid") is True and bool(f.get("xyz")) for f in events),
         "progress_samples": sum(bool((f.get("gesture_word") or 0) & 0x80000000) for f in samples),
         "sample_masks": dict(Counter(str(f.get("output_mask")) for f in samples)),
-        "recent_events": [{"seq":f.get("seq"), "host_ms":r.get("host_ms"), "class":expected_signature("",f),
+        "recent_events": [{"seq":f.get("seq"), "host_ms":r.get("host_ms"), "class":expected_signature("",f),"raw":f.get("gesture_code"),"clipping":f.get("clipping"),
                            "xyz":f.get("xyz") if f.get("position_valid") else None,
                            "decision":(f.get("policy") or {}).get("decision"),
                            "reason":(f.get("policy") or {}).get("reason"),
@@ -73,11 +73,11 @@ def render(session, records, trials, skipped, state=None, log=False):
             elif kind == "event":
                 cls = expected_signature("",f)
                 xyz = f.get("xyz") if f.get("position_valid") else "无定位"
-                msg = f"{LABELS.get(cls,cls)} · XYZ {xyz} · {(f.get('policy') or {}).get('decision','—')} · {(f.get('policy') or {}).get('reason','—')} · {(f.get('policy') or {}).get('action_id','—')}"
+                msg = f"{LABELS.get(cls,cls)} · raw {f.get('gesture_code','—')} · 削顶 {f.get('clipping','—')} · XYZ {xyz} · {(f.get('policy') or {}).get('decision','—')} · {(f.get('policy') or {}).get('reason','—')} · {(f.get('policy') or {}).get('action_id','—')}"
             elif kind == "error":
                 msg = r.get("code")
             else:
-                msg = " ".join(f"{k}={f[k]}" for k in ("boot_id","build_id","step","status","phase","init_step","init_status","init_message","init_code","probes","probe_errors","matched_frames","unmatched_frames","i2c_read_failures","short_reads") if k in f)
+                msg = " ".join(f"{k}={f[k]}" for k in ("boot_id","build_id","step","status","phase","init_step","init_status","init_message","init_code","probes","probe_errors","matched_frames","unmatched_frames","clipped_frames","valid_frames","i2c_read_failures","short_reads") if k in f)
             lines.append(f"|{r.get('host_ms')}|{kind}|{f.get('seq','—')}|{msg}|")
     else:
         rate = f"{ts['correct_rate']:.1%}" if ts["completed"] else "无已完成标注，暂不计算"
@@ -85,7 +85,14 @@ def render(session, records, trials, skipped, state=None, log=False):
         def pct(key):
             v = metrics[key]
             return "无分母" if v is None else f"{v:.1%}"
+        raw = s["raw_gesture_counts"]
+        attempts = sum(raw.get(f"raw_{i}",0) for i in range(1,8))
+        rejected = raw.get("raw_1",0)
+        fraction = f"{rejected/attempts:.1%}" if attempts else "暂无原始码"
+        recovered = sum((r["frame"].get("policy") or {}).get("decision")=="path_candidate"
+                        for r in records if (r.get("frame") or {}).get("type")=="event")
         lines += ["## 采集与识别", "",
+                  f"- 原始码 1 占比 {rejected}/{attempts}（{fraction}，分母为事件中的原始码 1–7），轨迹补判候选 {recovered} 条，未计入成功。",
                   f"- 有效动作试验 {metrics['attempts']} 次，检出 {metrics['detected']} 次，正确 {metrics['correct']} 次。",
                   f"- 检出率 {pct('detection_rate')}，检出后的分类正确率 {pct('classification_rate')}，完整识别成功率 {pct('success_rate')}。",
                   f"- 空闲误触 {metrics['false_triggers']} / {metrics['idle']}，已人工核对 HID 的动作中目视生效 {metrics['hid_ok']} / {metrics['hid_checked']}。",

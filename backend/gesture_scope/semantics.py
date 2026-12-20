@@ -51,6 +51,8 @@ ACTION_CODES: dict[int, dict[str, Any]] = {
 POLICY_DECISIONS: dict[str, str] = {
     "state":"感应状态改变",
     "quality_blocked":"信号异常，已阻止输出",
+    "path_candidate":"芯片拒识 · 轨迹候选",
+    "chip_only":"仅芯片候选 · 轨迹未验证",
     "contact":"仅接触，等待轻击",
     "conflict":"输入冲突，已拦截",
     "recognized": "已识别 · 仅预览",
@@ -182,7 +184,10 @@ def expected_signature(expected: str, payload: dict[str, Any]) -> str | None:
     if payload.get("type") != "event":
         return None
     gid = payload.get("gesture_id")
-    if gid in ("blocked", "unknown"):
+    if gid == "blocked":
+        # Older firmware used this id even for a directional raw code.
+        gid = None
+    if gid in ("tap_cancelled", "unknown"):
         return "garbage"
     if gid in {opt["id"] for opt in EXPECTED_OPTIONS if opt["id"] != "idle"}:
         return gid

@@ -8,7 +8,8 @@ from gesture_scope.analytics import summarize_trials
 ROOT = Path(__file__).resolve().parents[2]
 
 @pytest.mark.parametrize("experimental",[False,True])
-def test_firmware_engine(tmp_path, experimental):
+@pytest.mark.parametrize("hid",[0,1])
+def test_firmware_engine(tmp_path, experimental, hid):
     cc = shutil.which("c++") or shutil.which("g++")
     if not cc:
         pytest.skip("Install a host C++ compiler to test the firmware engine")
@@ -18,7 +19,7 @@ def test_firmware_engine(tmp_path, experimental):
             text = text.replace("multi = false","multi = true").replace("fallback = false","fallback = true")
         (tmp_path/header).write_text(text,encoding="utf-8")
     binary = tmp_path/"engine_test.exe"
-    subprocess.run([cc,"-std=c++11","-I",str(tmp_path),str(ROOT/"tools/firmware_host_check/engine_test.cpp"),"-o",str(binary)], check=True)
+    subprocess.run([cc,"-std=c++11",f"-DGESTURE_SCOPE_HID={hid}","-I",str(tmp_path),str(ROOT/"tools/firmware_host_check/engine_test.cpp"),"-o",str(binary)], check=True)
     subprocess.run([str(binary)],check=True)
 
 def test_score_misses_duplicates_and_idle_separately():

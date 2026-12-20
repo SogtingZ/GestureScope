@@ -553,6 +553,8 @@ class ScopeService:
                                      self._state["position"]["status"]=="invalid" else payload["phase"])
             if "mode" in payload:
                 firmware["config"]["mode"]=payload["mode"]
+            if "position_only" in payload:
+                firmware["config"]["position_only"]=payload["position_only"]
             if payload.get("control"):
                 firmware["config"]["profile"] = payload["control"]
             init_ok = payload.get("init_ok")

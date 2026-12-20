@@ -21,13 +21,14 @@ export const EXPECTED_NAMES: Record<string, string> = {
   circle_ccw: '逆时针画圈',
   tap: '单击',
   approach:'接近感应区', hover:'稳定悬停', multi_lr:'多电极右划', multi_rl:'多电极左划',
-  blocked:'信号已拦截',unknown:'未知手势',
+  tap_cancelled:'单击已取消',blocked:'无可用分类',unknown:'未知手势',
   double_tap: '双击',
   touch: '触摸电极',
   garbage: '拒识 garbage',
 }
 
 export const POLICY_DECISIONS: Record<string, string> = {
+  chip_only:'芯片候选 · 轨迹未验证',quality_blocked:'质量异常 · 未执行',conflict:'条件不符 · 未执行',
   recognized: '已识别，镜像策略产生动作',
   same_state: '被同值去重拦截',
   cooldown_blocked: '被冷却规则拦截',

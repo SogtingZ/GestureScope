@@ -26,6 +26,8 @@ def test_cpp_driver_and_protocol(tmp_path):
     subprocess.run(["g++","-std=c++17",f"-I{host}",f"-I{sketch}",host/"check_translation_unit.cpp",
                     *sketch.glob("*.cpp"),"-o",exe],check=True)
     rows=[decode_line(r).payload for r in subprocess.check_output([exe]).splitlines()]
+    assert rows[0]["config"]["approach_enabled"] and rows[0]["config"]["gestures_enabled"]
+    assert "approach_on" in rows[-2]["init_ok"]
     assert rows[0]["config"]["profile"]=="diagnostic_no_hid"
     samples=[r for r in rows if r["type"]=="sample"]
     events=[r for r in rows if r["type"]=="event"]

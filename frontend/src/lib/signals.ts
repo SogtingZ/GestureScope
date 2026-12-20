@@ -1,8 +1,36 @@
 import type { RecordEnvelope as Row, ScopeState } from '../types'
 import { EXPECTED_NAMES, semanticsOf } from './format'
 
-export function eventTitle(row: Row) {
+export function eventId(row: Row) {
   const id=row.frame?.gesture_id
+  // v0.3.0 and v0.3.1 replaced the gesture id with "blocked". Decode the retained payload.
+  if(id==='blocked'){
+    const raw=semanticsOf(row).raw_gesture
+    if(raw?.raw)return raw.id
+    const touch=Number(row.frame?.touch_raw??0)
+    return touch&0x7c00?'double_tap':touch&0x3e0?'tap':touch&31?'touch':'blocked'
+  }
+  return id
+}
+
+export function outputNote(row: Row) {
+  const p=semanticsOf(row).policy
+  if(!p)return ''
+  const reasons:Record<string,string>={
+    clipping:'信号削顶',recovering:'信号恢复期',dsp_off:'DSP 暂停',missing_path:'轨迹不足',
+    mode_filter:'模式过滤',pointer_active:'指针跟随中',opposite_path:'轨迹方向冲突',touch_priority:'触摸优先',
+    action_spacing:'冷却期',late_double:'迟到的双击'
+  }
+  if(p.decision==='path_candidate')return '轨迹候选 · 未执行'
+  if(p.decision==='chip_only')return '仅芯片候选 · 轨迹不足'
+  if(['conflict','quality_blocked','cooldown_blocked','same_state'].includes(p.decision))
+    return reasons[p.reason] ? reasons[p.reason]+' · 未执行' : p.decision_label
+  return ''
+}
+
+export function eventTitle(row: Row) {
+  const id=eventId(row)
+  if(id && row.frame?.policy?.decision==='path_candidate')return '轨迹推测 · '+(EXPECTED_NAMES[id]??id)
   if(id && EXPECTED_NAMES[id])return EXPECTED_NAMES[id]
   const sem = semanticsOf(row)
   const labels = sem.touch?.active.map(t => ({ touch: '触摸', tap: '轻触', double_tap: '双击' }[t.family] || t.family) + '·' + t.electrode) ?? []
@@ -36,7 +64,7 @@ export const labels: Record<string,string> = {
   opening:'连接中', idle:'未连接', running:'运行中', waiting:'等待握手', initializing:'初始化中',
   running_no_position:'运行中 · 无定位', degraded_dsp_not_running:'DSP 暂停', init_failed:'初始化失败',
   waiting_for_data:'初始化完成 · 等待数据', open:'已打开', absent:'未发现', error:'异常', busy:'被占用',
-  approach_off:'关闭低功耗接近',data_output_enable:'启用坐标与手势输出',calibrate:'空场校准',i2c_scan:'I²C 扫描', sensor_reset_begin:'复位配置', airwheel_off:'关闭转轮', gestures_on:'开启手势',
+  approach_on:'启用接近检测',gestures_off:'关闭芯片手势',touch_off:'关闭触摸',approach_off:'关闭低功耗接近',data_output_enable:'启用坐标与手势输出',calibrate:'空场校准',i2c_scan:'I²C 扫描', sensor_reset_begin:'复位配置', airwheel_off:'关闭转轮', gestures_on:'开启手势',
   touch_on:'开启触摸', data_output_lock:'锁定输出', ok:'通过', failed:'失败', retrying:'重试', start:'进行中', skipped:'跳过',
 }
 export const live = (s:ScopeState) => s.link.status === 'streaming' && s.windows_port.status === 'open'

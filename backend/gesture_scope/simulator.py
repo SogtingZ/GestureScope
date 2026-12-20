@@ -14,6 +14,7 @@ Emit = Callable[[bytes | str], Awaitable[None]]
 
 SCENARIOS: list[dict[str, str]] = [
     {"id": "healthy", "label": "正常轨迹与手势", "description": "24 秒循环 · 四向划动、画圈、单击、双击与悬停"},
+    {"id": "clipping_demo", "label": "削顶与手势候选", "description": "模拟旧固件 raw 2 和 raw 1，再演示恢复后的轨迹不足与正常划动"},
     {"id": "invalid_position_zero", "label": "有帧但位置无效（全零）", "description": "复现截图中持续收到帧、库坐标为零的情形"},
     {"id": "garbage_only", "label": "只出现拒识 garbage", "description": "位置有效，但识别结果只有 raw_gesture=1"},
     {"id": "init_i2c_fail", "label": "I²C 初始化失败", "description": "固件报告扫描不到 0x42，不产生传感器样本"},
@@ -295,6 +296,26 @@ class TelemetrySimulator:
                               policy=dict(decision="state" if code>8 else "recognized",reason="demo",
                                           action_code=code,action_id=ACTION_CODES[code]["id"],mirror_only=True))
                     await self._send(ev)
+            elif self.scenario == "clipping_demo":
+                # Synthetic sequence. Exercise legacy blocked IDs and the new candidate policy.
+                valid = cycle >= 6.0
+                xyz = (12000+int(min(1,max(0,(cycle-6.5)/0.45),max(0,(9.0-cycle)/0.45))*26000),24000,28000) if valid else None
+                schedule = [(0.6, 2, "blocked", "quality_blocked", "clipping"),
+                            (2.6, 1, "blocked", "quality_blocked", "clipping"),
+                            (4.6, 2, "flick_lr", "chip_only", "missing_path"),
+                            (7.0, 2, "flick_lr", "recognized", "chip"),
+                            (9.0, 1, "flick_rl", "path_candidate", "garbage_path")]
+                due = next((item for item in schedule if cycle >= item[0]
+                            and int(local//10)*100+round(item[0]*10) not in emitted_marks), None)
+                frame = sample_payload(boot_id=boot_id,seq=seq,t_ms=t_ms,position_valid=valid,xyz=xyz,
+                                       gesture_code=due[1] if due else 0,clipping=cycle<3.5)
+                await self._send(frame)
+                if due:
+                    mark,raw_code,gid,decision,reason=due
+                    emitted_marks.add(int(local//10)*100+round(mark*10))
+                    event_seq += 1
+                    await self._send(dict(frame,type="event",seq=event_seq,gesture_id=gid,
+                                          policy=_policy_for(raw_code,0,decision,reason)))
             elif self.scenario == "invalid_position_zero":
                 frame = sample_payload(boot_id=boot_id, seq=seq, t_ms=t_ms, position_valid=False, xyz=None, library_xyz=(0, 0, 0), dsp_running=True)
                 await self._send(frame)

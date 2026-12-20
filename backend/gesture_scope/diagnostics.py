@@ -187,7 +187,10 @@ def diagnose_records(
             "结果可能在手离开感应区后送达。先看识别片段内有没有有效采样。",
             [{"kind":"event","label":"事件数","value":len(events)}],
             ["对照事件前的有效位置和输出掩码 bit4，若始终无定位，检查位置输出配置和覆盖材料。"]))
-    if len(samples) >= 40 and not any(f.get("gesture_id") not in ("approach","hover") for _, f in events) and any(f.get("position_valid") for _, f in samples):
+    position_only = any(f.get("position_only") or
+                        (isinstance(f.get("config"), dict) and f["config"].get("position_only"))
+                        for _, f in current if f.get("type") in ("hello","heartbeat"))
+    if not position_only and len(samples) >= 40 and not any(f.get("gesture_id") not in ("approach","hover") for _, f in events) and any(f.get("position_valid") for _, f in samples):
         findings.append(_finding("XYZ_WITHOUT_EVENTS", "info", "有位置，尚无手势事件",
             "静止或空闲也可出现这种情况。若已做划动，检查手势字段及识别进行位。",
             [{"kind":"sample","label":"本窗样本","value":len(samples)}],
@@ -367,11 +370,16 @@ def diagnose_records(
             blocked_cooldown.append((record, frame))
     for cause, title, step in [
         ("conflict","手势与当前控制状态冲突","检查 pointer_active、接触位和轨迹方向。先离场再划动，PPT 测试可关闭指针跟随。"),
-        ("quality_blocked","固件已拦截低质量输入","对照 DSP 状态和削顶标志，在不同手距下复测。")]:
+        ("chip_only","芯片有候选，轨迹不足","先检查有效定位。让手掌横跨感应区，保持运动方向和速度稳定。"),
+        ("quality_blocked","信号质量保护已生效","若持续削顶，移开手和金属物，空场复位后观察 10 秒。若 DSP 暂停，检查运行状态与连接。")]:
         matches=[(r,f) for r,f in events if (f.get("policy") or {}).get("decision")==cause]
         if matches:
             row,frame=matches[-1]
-            findings.append(_finding(cause.upper(),"warning",title,"本窗口共拦截 %d 次。"%len(matches),
+            descriptions={"clipping":"削顶","dsp_off":"DSP 暂停","recovering":"恢复期","missing_path":"轨迹不足",
+                          "touch_priority":"触摸优先","opposite_path":"方向冲突","mode_filter":"模式过滤","pointer_active":"指针跟随"}
+            counts_by_reason=Counter(descriptions.get(f["policy"].get("reason"),"其他") for _,f in matches)
+            summary=" · ".join(f"{key} {count} 次" for key,count in counts_by_reason.items())
+            findings.append(_finding(cause.upper(),"warning",title,summary,
                 [{"kind":"event","host_ms":row["host_ms"],"label":"最近原因","value":frame["policy"].get("reason")}],[step]))
     if blocked_cooldown:
         findings.append(

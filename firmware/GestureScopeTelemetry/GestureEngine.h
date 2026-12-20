@@ -31,7 +31,11 @@ class GestureEngine {
   bool lost=false, overlap=false, multiDone=false, motionAllowed=false, holdReady=false;
   int hx=0,hy=0,hz=0,sx=0,sy=0,px=0,py=0,mouseX=0,mouseY=0;
   int path=0;
-  unsigned count=0;
+  // Sliding history avoids erasing the start of a swipe at a fixed window boundary.
+  struct Point {uint32_t time; int x,y;};
+  static constexpr unsigned capacity=128;
+  Point history[capacity];
+  unsigned head=0,count=0;
   static int mag(int n) { return n<0?-n:n; }
   static int bounded(int n) {
     return n>Tune::maxStep?Tune::maxStep:n< -Tune::maxStep?-Tune::maxStep:n;
@@ -56,6 +60,22 @@ class GestureEngine {
   }
   void resetStroke(const Observation &f) {
     sx=px=f.x;sy=py=f.y;swipeStart=f.now;path=0;count=1;
+    head=0;
+    history[head]={f.now,f.x,f.y};
+  }
+  void appendPoint(const Observation &f) {
+    while(count && (count==capacity || f.now-history[head].time>Tune::swipeMs)){
+      unsigned next=(head+1)%capacity;
+      if(count>1)path-=mag(history[next].x-history[head].x)+mag(history[next].y-history[head].y);
+      head=next;
+      --count;
+    }
+    if(!count){resetStroke(f);return;}
+    sx=history[head].x; sy=history[head].y; swipeStart=history[head].time;
+    path+=mag(f.x-px)+mag(f.y-py);
+    px=f.x;py=f.y;
+    history[(head+count)%capacity]={f.now,f.x,f.y};
+    ++count;
   }
   uint8_t stroke() const {
     const int x=px-sx, y=py-sy;
@@ -89,14 +109,18 @@ class GestureEngine {
     const uint16_t edge=f.touch & ~lastTouch;
     const uint8_t taps=(edge>>5)&31, doubles=(edge>>10)&31, contact=f.touch&31;
     lastRaw=f.raw;lastTouch=f.touch;
-    const bool good=f.running && !(Tune::rejectClipping && f.clipped);
+    const bool good=f.running && !((GESTURE_SCOPE_HID || Tune::rejectClipping) && f.clipped);
     if(!good){recovering=true;lastBad=now;}
     if(recovering && now-lastBad>=Tune::recoveryMs)recovering=false;
     if(!good || recovering){
       bool cancelled=waitingPad!=0;
       waitingPad=0; leave();
-      if(cancelled || newGesture || edge)
-        return Decision("blocked","quality_blocked",!f.running?"dsp_off":f.clipped?"clipping":"recovering");
+      // Preserve what the chip reported. Quality controls output, never the raw label.
+      if(cancelled || newGesture || edge){
+        const char *candidate=doubles?"double_tap":taps?"tap":
+          newGesture?(f.raw<=7?direction(f.raw):"unknown"):(edge&31)?"touch":"tap_cancelled";
+        return Decision(candidate,"quality_blocked",!f.running?"dsp_off":f.clipped?"clipping":"recovering");
+      }
       return Decision();
     }
     if(tracking && now-lastPoint>=Tune::leaveMs)leave();
@@ -113,11 +137,7 @@ class GestureEngine {
         mouseX=f.x;mouseY=f.y;
         motionAllowed=!f.raw && !f.touch && !f.progress && !waitingPad;
       } else {
-        if(now-swipeStart>Tune::swipeMs)resetStroke(f);
-        else {
-          path+=mag(f.x-px)+mag(f.y-py);
-          px=f.x;py=f.y;++count;
-        }
+        appendPoint(f);
       }
       tracking=true;lastPoint=now;
       if(newEntry)multiDone=false;
@@ -138,7 +158,7 @@ class GestureEngine {
     // Chip Double Tap has priority over Tap and over contact level.
     if(doubles || taps){
       if(hadTap && now-lastTapResult<Tune::doubleMs && doubles && !waitingPad)
-        return Decision("blocked","same_state","late_double");
+        return Decision("double_tap","same_state","late_double");
       if(doubles || (waitingPad && (waitingPad&taps) && now-tapTime>=Tune::tapDebounceMs)){
         waitingPad=0;hadTap=true;lastTapResult=now;
         return allow("double_tap",8,doubles?"chip_double":"two_taps",now);
@@ -157,7 +177,16 @@ class GestureEngine {
     }
     if(newGesture){
       const char *id=direction(f.raw);
-      if(f.raw==1)return Decision(id,"ignored_garbage","garbage_model");
+      if(f.raw==1){
+        // Never reinterpret a chip rejection as an HID command.
+        if(!GESTURE_SCOPE_HID && Tune::recoverSwipe && geometric && !following() &&
+           !waitingPad && !contact && !multiDone && !f.progress && !f.touch &&
+           (!acted || now-lastAction>=Tune::cooldownMs)){
+          count=0; tracking=false; holdReady=false; arrived=false;
+          return Decision(direction(geometric),"path_candidate","garbage_path");
+        }
+        return Decision(id,"ignored_garbage","garbage_model");
+      }
       if(f.raw<2 || f.raw>7)return Decision("unknown","unbound","unmapped_raw");
       if(following())return Decision(id,"conflict","pointer_active");
       if(waitingPad || contact || multiDone)return Decision(id,"conflict","touch_priority");
@@ -165,7 +194,7 @@ class GestureEngine {
         return Decision(id,"conflict","opposite_path");
       if(Tune::requirePath && (f.raw<=5 ? geometric!=f.raw :
            (!tracking || count<5 || now-lastPoint>Tune::maxGapMs || path<Tune::swipeTravel)))
-        return Decision(id,"conflict","missing_path");
+        return Decision(id,GESTURE_SCOPE_HID?"conflict":"chip_only","missing_path");
       return allow(id,f.raw-1,"chip",now);
     }
     if((edge&31) && !waitingPad)return Decision("touch","contact","no_click_on_contact");

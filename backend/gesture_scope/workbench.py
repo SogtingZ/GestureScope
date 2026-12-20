@@ -31,7 +31,7 @@ def preset(project: Path, data: Path, mode: str):
         return source
     output = data / "sketches"
     output.mkdir(exist_ok=True, parents=True)
-    number = {"observe":0, "ppt":1, "mouse":2}[mode]
+    number = {"observe":0,"position":0, "ppt":1, "mouse":2}[mode]
     root = Path(tempfile.mkdtemp(prefix=mode+"-",dir=output)) / "GestureScopeTelemetry"
     root.mkdir()
     for p in snapshot_files(source):
@@ -41,7 +41,8 @@ def preset(project: Path, data: Path, mode: str):
             shutil.copyfile(source/name,root/name)
     tuning = root / "Tuning.h"
     text = tuning.read_text(encoding="utf-8")
-    for a,b in [("#define GESTURE_SCOPE_HID 0",f"#define GESTURE_SCOPE_HID {int(number!=0)}"),
+    for a,b in [("constexpr bool positionOnly = false;", "constexpr bool positionOnly = "+str(mode=="position").lower()+";"),
+                ("#define GESTURE_SCOPE_HID 0",f"#define GESTURE_SCOPE_HID {int(number!=0)}"),
                 ("constexpr int mode = 0;",f"constexpr int mode = {number};")]:
         if text.count(a)!=1:
             raise ValueError("项目模板的开关已改动，请恢复原版 Tuning.h 后再创建预设")

@@ -4,6 +4,10 @@
 
 串口：115200 baud、8 数据位、无校验、1 停止位（8N1）。文本行只作可维护的传输格式；物理层是 Arduino Nano ESP32 的 USB 串口。
 
+## 0.3.2 增量
+
+quality_blocked 仍为禁止执行，gesture_id 保留原始候选，延迟单击被取消且没有新事件时使用 tap_cancelled。旧固件的 blocked 结合 gesture_code 和 touch_raw 还原。纯观测时轨迹不充分记作 chip_only。两类候选均 action_code=0，试验不计为正确识别。stats 中 clipped_frames 和 valid_frames 是本次启动以来所有匹配帧中的累计值，前端最近 100 个采样是独立的显示窗口。状态变化上报采用 DataOutputEnableMask 位 17 和 18，定义见 [Microchip 接口手册第 39 页](https://ww1.microchip.com/downloads/en/DeviceDoc/40001718E.pdf#page=39)。
+
 ## 0.3.1 增量
 
 MGC1 兼容旧记录。统计中的 probes 和 probe_errors 分别累计空闲快照请求和写入失败。缺少字段时按未知处理。初始化阶段报告配置步骤、编号和原因，心跳补报最近状态。missing_path、mode_filter、recovering 标识轨迹不足、模式过滤和信号恢复期，不能算作成功的键鼠输出。
@@ -204,3 +208,7 @@ MGC1 兼容旧记录。统计中的 probes 和 probe_errors 分别累计空闲�
 - 同一手势的冷却拦截：硬件和识别链已产出事件，但镜像策略不产生动作。
 - 旧文本或 CRC 错：不计入有效帧，也不得从乱码中提取坐标。
 
+
+## 0.3.3 联合采集
+
+hello.config 增加 approach_enabled 和 position_only，心跳补报 position_only。0xA0 的参数为 0x8006001E 去掉 bit31 后的 0x0006001E。采样可能因事件额外发送，关联同一传感器读数时用 boot_id、t_ms 和 frame_seq。纯观测允许分析削顶帧，HID 模式仍阻止输出。policy.decision 为 path_candidate 时 gesture_code 仍为 1，gesture_id 是轨迹方向，reason 为 garbage_path。这类候选不会产生动作，也不会计作成功。

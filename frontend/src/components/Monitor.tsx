@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import { PictureInPicture2 } from 'lucide-react'
-import { eventTitle, live, progress, labels, timeline } from '../lib/signals'
+import { eventTitle, outputNote, live, progress, labels, timeline } from '../lib/signals'
 import { fmtMs, EXPECTED_NAMES } from '../lib/format'
 import { TimeSeries } from './CanvasChart'
 import type { ScopeState, RecordEnvelope } from '../types'
@@ -18,6 +18,7 @@ export function Readout({state,samples,events}:Props) {
   return <div className="scope-readout">
     <div>{['X','Y','Z'].map((k,i)=><span key={k}>{k} <b>{xyz?.[i] ?? '—'}</b></span>)}</div>
     <div><strong>{!live(state) ? labels[state.link.status] : f?.tap_pending && (event?.host_ms??-1)<(recent?.host_ms??0) ? '等待第二击' : progress(recent) ? '正在识别' : event ? '上次 · '+eventTitle(event) : '等待芯片手势'}</strong>
+    {event && outputNote(event) && <small style={{color:'#ffca7a'}}>{outputNote(event)}</small>}
     {showHint && <small style={{color:'#c1abff'}}>软件候选 · {EXPECTED_NAMES[hint.class]} #{hint.start_seq}–{hint.end_seq}</small>}
     {event && <small>{fmtMs(age)} 前 · {event.frame?.position_valid ? event.frame.xyz?.join(' / ') : '该帧无定位'}</small>}</div>
   </div>
@@ -56,7 +57,7 @@ export function Health({state:s}:{state:ScopeState}) {
   const steps = Object.values(s.firmware.init_steps)
   const stats = s.stream.latest_stats
   return <details className="panel health"><summary>初始化记录 · {steps.length} 步
-    <span>{s.firmware.firmware_version || '版本未知'} · {s.source==='simulator'?'模拟':s.firmware.config.profile === 'keyboard_mouse' ? (s.firmware.config.mode===1?'PPT 控制':s.firmware.config.mode===2?'鼠标控制':'键鼠已开启') : s.firmware.config.profile === 'diagnostic_no_hid' ? '纯观测' : '模式未知'}</span>
+    <span>{s.firmware.firmware_version || '版本未知'} · {s.source==='simulator'?'模拟':s.firmware.config.position_only?'位置对照':s.firmware.config.profile === 'keyboard_mouse' ? (s.firmware.config.mode===1?'PPT 控制':s.firmware.config.mode===2?'鼠标控制':'键鼠已开启') : s.firmware.config.profile === 'diagnostic_no_hid' ? '纯观测' : '模式未知'}</span>
     <span>心跳距今 {fmtMs(s.stream.heartbeat_age_ms)}　采样距今 {fmtMs(s.stream.sample_age_ms)}</span>
     <span>匹配 {String(stats.matched_frames ?? '—')}　未匹配 {String(stats.unmatched_frames ?? '—')}　I²C 失败 {String(stats.i2c_read_failures ?? '—')}</span></summary>
     {!steps.length && <p>未收到启动步骤。若已连接，可按一次 RESET 重新捕获，USB 重新枚举后可能需要重连。</p>}

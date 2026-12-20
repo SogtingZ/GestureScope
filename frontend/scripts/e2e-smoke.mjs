@@ -34,6 +34,18 @@ await page.getByText('位置无效，不绘制原点', { exact: true }).waitFor(
 await page.getByText('持续收到数据帧，但位置标志从未有效').waitFor()
 await shot('02-live-invalid-position')
 
+// Older firmware sent "blocked" for both raw 2 and raw 1. Keep the classes separate.
+await page.getByLabel('模拟场景').selectOption('clipping_demo')
+await page.getByRole('button', { name: '启动模拟' }).click()
+const badge=page.locator('.result-panel')
+await badge.getByText('左→右划动', {exact:true}).waitFor({timeout:13000})
+await badge.getByText('信号削顶 · 未执行', {exact:true}).waitFor()
+await badge.getByText('拒识 garbage', {exact:true}).waitFor()
+await page.locator('.event-row').getByText('左→右划动',{exact:true}).first().waitFor()
+await shot('02b-clipping')
+await badge.getByText('仅芯片候选 · 轨迹不足',{exact:true}).waitFor()
+await badge.locator('.result-action b').filter({hasText:'下一页'}).waitFor()
+
 // Healthy stream: valid trajectory and raw events.
 await page.getByLabel('模拟场景').selectOption('healthy')
 await page.getByRole('button', { name: '启动模拟' }).click()
@@ -42,15 +54,23 @@ await page.waitForTimeout(2800)
 await page.getByText('raw_gesture').first().waitFor()
 await shot('03-live-healthy')
 
-// Start a fresh healthy session and label the first scheduled event (flick L->R at 2.4 s).
-await page.getByRole('button', { name: '启动模拟' }).click()
-await page.waitForTimeout(250)
+// Exercise live start/stop, then annotate the first recorded flick by its actual timestamp.
+// A loaded host can easily take longer to switch tabs than the demo's 2.4 s lead-in.
 await page.getByRole('button', { name: /实验记录/ }).click()
 await page.getByRole('heading', { name: '标注并开始一次试验' }).waitFor()
 await page.getByRole('button', { name: '开始试验窗口' }).click()
-await page.waitForTimeout(2750)
-await page.getByRole('button', { name: '结束本次试验' }).click()
-await page.getByText('正确识别', { exact: true }).waitFor({ timeout: 5000 })
+const [stopped] = await Promise.all([
+  page.waitForResponse(r=>r.url().endsWith('/stop') && r.request().method()==='POST'),
+  page.getByRole('button', { name: '结束本次试验' }).click(),
+])
+const {trial}=await stopped.json()
+const headers={'X-Scope-Token':(await (await page.request.get(baseUrl+'/api/bootstrap')).json()).token}
+const replay=await (await page.request.get(baseUrl+'/api/sessions/'+trial.session_id+'/replay',{headers})).json()
+const first=replay.records.find(r=>r.frame?.type==='event')
+if(first?.frame.gesture_id!=='flick_lr')throw Error('Unexpected first simulated gesture')
+const revised=await page.request.patch(baseUrl+'/api/trials/'+trial.id,{headers,data:{start_ms:0,end_ms:first.host_ms}})
+if((await revised.json()).trial.analysis.outcome!=='correct')throw Error('First flick was not correctly classified')
+await page.getByText('正确识别', { exact: true }).waitFor({ timeout: 15000 })
 await shot('04-experiments')
 
 // Replay the just-finished session.
@@ -79,7 +99,7 @@ if (consoleErrors.length || pageErrors.length) {
   console.error('pageErrors:', pageErrors)
   process.exitCode = 1
 } else {
-  console.log('E2E smoke passed: 7 screenshots, no console or page errors.')
+  console.log('E2E smoke passed: 8 screenshots, no console or page errors.')
 }
 await browser.close()
 

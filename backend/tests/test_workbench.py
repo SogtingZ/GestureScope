@@ -18,11 +18,12 @@ def test_code_agent_preview_and_preset_isolation(tmp_path):
         return httpx.Response(200,json={"choices":[{"message":{"content":json.dumps(data)}}]})
     with TestClient(create_app(data_dir=tmp_path,ai_transport=httpx.MockTransport(provider))) as c:
         c.headers["X-Scope-Token"]=c.get("/api/bootstrap").json()["token"]
-        for mode,num in [("ppt",1),("mouse",2),("observe",0)]:
+        for mode,num in [("ppt",1),("mouse",2),("position",0),("observe",0)]:
             directory=c.post("/api/firmware/preset/"+mode).json()["directory"]
             assert Path(directory).is_relative_to(tmp_path)
             params=dict(directory=directory,name="Tuning.h")
             doc=c.get("/api/firmware/file",params=params).json()
+            assert f"positionOnly = {str(mode=='position').lower()};" in doc["content"]
             assert f"int mode = {num};" in doc["content"]
             assert f"#define GESTURE_SCOPE_HID {int(num!=0)}" in doc["content"]
         config=dict(base_url="http://localhost:11434/v1",model="test")

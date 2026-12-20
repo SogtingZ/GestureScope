@@ -138,7 +138,8 @@ def test_websocket_requires_token_and_sends_snapshot(tmp_path):
             snapshot = socket.receive_json()
             assert snapshot["type"] == "snapshot"
             assert snapshot["state"]["source"] == "idle"
-            assert len(snapshot["scenarios"]) == 8
+            assert len(snapshot["scenarios"]) == 9
+            assert "clipping_demo" in {s["id"] for s in snapshot["scenarios"]}
         with pytest.raises(WebSocketDisconnect) as closed:
             with client.websocket_connect("/ws?token=wrong") as socket:
                 socket.receive_json()

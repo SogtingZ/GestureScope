@@ -49,10 +49,46 @@ int main(){
   Decision conflict=s.observe(point(250,38000,3));
   assert(!strcmp(conflict.reason,"opposite_path") && !conflict.action);
   Observation bad=point(1000,2000,2);bad.clipped=true;
-  check(s.observe(bad),"blocked",0);
+  Decision clipped=s.observe(bad);
+  check(clipped,"flick_lr",0);
+  if(GESTURE_SCOPE_HID){
+  assert(!strcmp(clipped.reason,"clipping") && !strcmp(clipped.decision,"quality_blocked"));
+  s.observe(point(1050));
+  Decision recovering=s.observe(point(1100,1000,3));
+  check(recovering,"flick_rl",0); assert(!strcmp(recovering.reason,"recovering"));
+  for(int i=0;i<5;i++)s.observe(point(1450+i*40,10000+i*4000));
+  check(s.observe(point(1650,30000,2)),"flick_lr",1);
+  }
+  GestureEngine rescue;
+  for(int i=0;i<5;i++)rescue.observe(point(i*45,10000+4000*i));
+  Decision guess=rescue.observe(point(225,30000,1));
+  check(guess,GESTURE_SCOPE_HID?"garbage":"flick_lr",0);
+  assert(!strcmp(guess.decision,GESTURE_SCOPE_HID?"ignored_garbage":"path_candidate"));
+  GestureEngine saturated;
+  for(int i=0;i<6;i++){
+    Observation o=point(i*45,10000+4000*i,i==5?2:0);
+    o.clipped=true;
+    Decision v=saturated.observe(o);
+    if(i==5)check(v,"flick_lr",GESTURE_SCOPE_HID?0:1);
+  }
+  GestureEngine noPosition;
+  Decision candidate=noPosition.observe(point(100,0,5,0,false));
+  check(candidate,"flick_ud",0);
+  assert(!strcmp(candidate.decision,GESTURE_SCOPE_HID?"conflict":"chip_only"));
+  GestureEngine rolling;
+  for(int i=0;i<=10;i++)rolling.observe(point(i*50,10000));
+  for(int i=1;i<=4;i++)rolling.observe(point(500+i*40,10000+4000*i));
+  check(rolling.observe(point(700,30000,2)),"flick_lr",1);
+  GestureEngine paused;
+  Observation off=point(100,0,0,512);off.running=false;
+  Decision pause=paused.observe(off);check(pause,"tap",0);
+  assert(!strcmp(pause.reason,"dsp_off") && !paused.tick(500).id);
+  GestureEngine jitter;
+  for(int i=0;i<500;i++)jitter.observe(point(i*5,10000+i%3));
+  assert(!jitter.observe(point(2500,10000,2)).action);
   GestureEngine q;
   q.observe(point(0,0,0,512));bad.running=false;
-  check(q.observe(bad),"blocked",0);assert(!q.tick(2000).id);
+  check(q.observe(bad),"flick_lr",0);assert(!q.tick(2000).id);
   GestureEngine m;
   for(int i=0;i<4;i++)m.observe(point(i*50,20000+3500*i,0,3));
   Decision multiple=m.observe(point(200,34000,0,3));

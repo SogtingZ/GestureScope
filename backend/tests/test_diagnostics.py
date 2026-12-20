@@ -113,3 +113,37 @@ def test_connection_busy_does_not_infer_hardware_failure():
     assert [f["id"] for f in findings] == ["PORT_BUSY"]
     assert "COM7" in str(findings[0]["evidence"])
 
+
+def test_low_quality_chip_labels_are_retained_but_never_count_as_success():
+    from gesture_scope.analytics import trial_result
+    from gesture_scope.semantics import enrich_frame, expected_signature
+    rows = []
+    for index, (raw, gid, reason, decision, label) in enumerate([
+        (2, "blocked", "clipping", "quality_blocked", "flick_lr"),
+        (1, "blocked", "clipping", "quality_blocked", "garbage"),
+        (2, "flick_lr", "recovering", "quality_blocked", "flick_lr"),
+        (2, "flick_lr", "missing_path", "chip_only", "flick_lr"),
+        (1, "flick_lr", "garbage_path", "path_candidate", "flick_lr"),
+    ]):
+        f = sample_payload(boot_id="b1", seq=index, t_ms=index, position_valid=False, xyz=None,
+                           gesture_code=raw, clipping=reason=="clipping")
+        f.update(type="event",gesture_id=gid,policy={"decision":decision,"reason":reason,"action_code":0})
+        assert expected_signature("",f)==label
+        assert not enrich_frame(f)["semantics"]["policy"]["would_execute"]
+        rows.append(rec(f,index))
+    trial = trial_result(dict(expected="flick_lr",start_ms=0,end_ms=5),rows)
+    assert trial["matching_events"]==0 and trial["outcome"]=="rejected"
+    finding=next(x for x in diagnose_records(rows) if x["id"]=="QUALITY_BLOCKED")
+    assert "削顶 2 次" in finding["summary"] and "恢复期 1 次" in finding["summary"]
+
+
+def test_position_control_run_and_raw_rejection_report():
+    from gesture_scope.reporting import render
+    rows=[sample(i,50*i) for i in range(45)]
+    assert "XYZ_WITHOUT_EVENTS" in ids(diagnose_records(rows))
+    rows.append(rec(dict(type="heartbeat",boot_id="b1",position_only=True),2300))
+    assert "XYZ_WITHOUT_EVENTS" not in ids(diagnose_records(rows))
+    f=sample_payload(boot_id="b1",seq=46,t_ms=2350,position_valid=True,xyz=[32400,14000,22000],gesture_code=1)
+    f.update(type="event",gesture_id="flick_lr",policy={"decision":"path_candidate","reason":"garbage_path","action_code":0})
+    report=render(dict(is_simulated=True,id="demo",started_at="demo"),[rec(f,2350)],[],0)
+    assert "原始码 1 占比 1/1" in report and "轨迹补判候选 1 条" in report

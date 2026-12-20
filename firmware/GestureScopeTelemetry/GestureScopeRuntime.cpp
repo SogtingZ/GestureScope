@@ -23,7 +23,7 @@
 #include "TelemetryMGC3130.h"
 
 #ifndef GESTURE_SCOPE_FIRMWARE_VERSION
-#define GESTURE_SCOPE_FIRMWARE_VERSION "0.3.1"
+#define GESTURE_SCOPE_FIRMWARE_VERSION "0.3.3"
 #endif
 #ifndef GESTURE_SCOPE_BUILD_ID
 #define GESTURE_SCOPE_BUILD_ID "0000000000000000"
@@ -54,6 +54,8 @@ const char *lastInitStatus = "start";
 String initOk;
 bool lastProgress = false;
 bool lastValid = false;
+bool lastClipped = false, lastRunning = true;
+uint32_t clippedFrames = 0, validFrames = 0;
 const char *firmwarePhase = "booting";
 
 uint64_t totalMicros = 0;
@@ -151,7 +153,14 @@ static void sendHello() {
   body += ",\"config\":{\"profile\":\"";
   body += controlProfile();
   body += "\",\"sample_rate_hz\":20";
-  body += ",\"airwheel_enabled\":false,\"gestures_enabled\":true,\"touch_enabled\":true";
+  body += ",\"airwheel_enabled\":false,\"gestures_enabled\":";
+  body += boolText(!Tune::positionOnly);
+  body += ",\"touch_enabled\":";
+  body += boolText(!Tune::positionOnly);
+  body += ",\"approach_enabled\":";
+  body += boolText(Tune::approach);
+  body += ",\"position_only\":";
+  body += boolText(Tune::positionOnly);
   body += ",\"cooldown_ms\":";
   body += String((unsigned)Tune::cooldownMs);
   body += ",\"wheel_step\":";
@@ -234,6 +243,8 @@ static void sendHeartbeat(uint32_t nowMs) {
   body += String(lastInitCode);
   body += ",\"mode\":";
   body += String(Tune::mode);
+  body += ",\"position_only\":";
+  body += boolText(Tune::positionOnly);
   body += "}";
   sendBody(body);
 }
@@ -280,6 +291,10 @@ static void sendStats(uint32_t nowMs) {
   body += String((unsigned long)c.frames_received);
   body += ",\"matched_frames\":";
   body += String((unsigned long)c.matched_frames);
+  body += ",\"clipped_frames\":";
+  body += String((unsigned long)clippedFrames);
+  body += ",\"valid_frames\":";
+  body += String((unsigned long)validFrames);
   body += ",\"unmatched_frames\":";
   body += String((unsigned long)c.unmatched_frames);
   body += ",\"config_writes\":";
@@ -467,10 +482,13 @@ void gestureScopeSetup() {
   sendInit("sensor_reset_begin", "start", 1, -1, "复位并执行基线 begin 配置", nowMs);
   sensor.begin();
   sendInit("sensor_reset_begin","ok",1,0,"复位时序完成",nowMs);
-  if(configureWithRetry("approach_off", [](){return sensor.disableApproachDetection();},nowMs) ||
-     configureWithRetry("airwheel_off",noOperationAirwheelDisable,nowMs) ||
-     configureWithRetry("gestures_on",noOperationGestureEnable,nowMs) ||
-     configureWithRetry("touch_on",noOperationTouchEnable,nowMs) ||
+  if(configureWithRetry("airwheel_off",noOperationAirwheelDisable,nowMs) ||
+     configureWithRetry(Tune::positionOnly?"gestures_off":"gestures_on",
+       [](){return Tune::positionOnly?sensor.disableGestures():noOperationGestureEnable();},nowMs) ||
+     configureWithRetry(Tune::positionOnly?"touch_off":"touch_on",
+       [](){return Tune::positionOnly?sensor.disableTouchDetection():noOperationTouchEnable();},nowMs) ||
+     configureWithRetry(Tune::approach?"approach_on":"approach_off",
+       [](){return Tune::approach?sensor.enableApproachDetection():sensor.disableApproachDetection();},nowMs) ||
      configureWithRetry("data_output_enable",[](){return sensor.enableDataOutput();},nowMs) ||
      configureWithRetry("data_output_lock",[](){return sensor.lockDataOutput();},nowMs) ||
      configureWithRetry("calibrate",[](){return sensor.calibrate();},nowMs)){
@@ -507,13 +525,15 @@ void gestureScopeLoop() {
   sensor.sensorDataRecv();
   const TelemetryMGC3130::FrameDiagnostics &d = sensor.diagnostics();
   if (d.read_ok && d.frame_matched) {
+    if(d.clipping)++clippedFrames;
+    if(d.position_valid)++validFrames;
     uint8_t rawGesture = sensor.getGestureInfo();
     uint16_t touch = (uint16_t)(d.touch_word & 0x7FFFUL);
     firmwarePhase = d.dsp_running ? "running" : "degraded_dsp_not_running";
     const bool progress = (d.gesture_word & 0x80000000UL) != 0;
     Observation f={nowMs,rawGesture,touch,d.position_valid,d.dsp_running,d.clipping,progress,
                    sensor.getPositionX(),sensor.getPositionY(),sensor.getPositionZ()};
-    Decision result=engine.observe(f);
+    Decision result=Tune::positionOnly ? Decision() : engine.observe(f);
     moveControl(engine.dx, engine.dy);
     if(result.id || result.pending){
       String fields;
@@ -524,13 +544,16 @@ void gestureScopeLoop() {
         pendingAt=nowMs;
       } else reportEvent(fields,result,nowMs,nowMs);
     }
-    if ((uint32_t)(nowMs - lastSampleMs) >= SAMPLE_PERIOD_MS || progress != lastProgress || d.position_valid != lastValid) {
+    if ((uint32_t)(nowMs - lastSampleMs) >= SAMPLE_PERIOD_MS || result.id || progress != lastProgress || d.position_valid != lastValid ||
+        d.clipping != lastClipped || d.dsp_running != lastRunning) {
       lastSampleMs = nowMs;
       sendSample(d, rawGesture, touch, nowMs);
       ++sampleSeq;
     }
     lastProgress = progress;
     lastValid = d.position_valid;
+    lastClipped = d.clipping;
+    lastRunning = d.dsp_running;
 
   }
 

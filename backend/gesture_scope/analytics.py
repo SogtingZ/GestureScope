@@ -12,7 +12,7 @@ OUTCOME_LABELS = {
     "correct": "正确识别",
     "correct_idle": "空闲无误触发",
     "misclassified": "识别成其他事件",
-    "rejected": "算法拒识（garbage）",
+    "rejected": "未通过确认",
     "no_event": "没有产生事件",
     "duplicate": "一次尝试多次触发",
     "false_trigger": "空闲时误触发",
@@ -175,7 +175,9 @@ def trial_result(trial: dict[str, Any], records: Iterable[dict[str, Any]]) -> di
     context = {"approach", "touch"} - {expected}
     if expected == "idle":
         context = set()
-    scored = [e for e in observed_events if e["observed_class"] not in context]
+    # Keep the chip class in the event log without crediting an unverified candidate.
+    candidates = {"quality_blocked", "chip_only", "path_candidate"}
+    scored = [e for e in observed_events if e["observed_class"] not in context and e["policy_decision"] not in candidates]
     matching = [e for e in scored if matches_expected(expected, e["observed_class"])]
     non_garbage = [e for e in scored if e["observed_class"] != "garbage"]
     if expected == "idle":
@@ -184,7 +186,7 @@ def trial_result(trial: dict[str, Any], records: Iterable[dict[str, Any]]) -> di
         outcome = "duplicate" if len(matching)>1 else "misclassified" if len(non_garbage)>1 else "correct"
     elif non_garbage:
         outcome = "misclassified"
-    elif any(e["observed_class"] == "garbage" for e in observed_events):
+    elif any(e["observed_class"] == "garbage" or e["policy_decision"] in candidates for e in observed_events):
         outcome = "rejected"
     else:
         outcome = "no_event"

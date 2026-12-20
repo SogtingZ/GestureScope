@@ -173,8 +173,8 @@ export default function FirmwareView({ state, build, onNotify }: Props) {
     <div className="firmware-layout">
       <section className="panel launch">
         <h2>快速烧录 · Nano ESP32</h2>
-        <p>① 选择模式创建新副本，原草图和旧副本都保留。已修改当前草图时，直接从第 ② 步开始。</p>
-        <div>{[['observe','纯观测 · 推荐'],['ppt','PPT · 左右翻页'],['mouse','鼠标 · 跟随与点击'],['project','回到项目原稿']].map(([id,label])=><button key={id} disabled={busy||dirty||!!activeBuild} className="btn" onClick={()=>void preset(id)}>{label}</button>)}</div>
+        <p>① 纯观测同时采集 XYZ 和手势。仅位置用于对照。选择模式创建新副本，原草图和旧副本都保留。已修改当前草图时，直接从第 ② 步开始。</p>
+        <div>{[['observe','纯观测 · 推荐'],['position','仅位置 · 对照'],['ppt','PPT · 左右翻页'],['mouse','鼠标 · 跟随与点击'],['project','回到项目原稿']].map(([id,label])=><button key={id} disabled={busy||dirty||!!activeBuild} className="btn" onClick={()=>void preset(id)}>{label}</button>)}</div>
         <p>当前目录　<code>{status?.sketch_path || '读取中'}</code></p>
         <p>② 确认端口，手离开感应区，关闭 IDE 串口监视器。PPT 和鼠标副本烧录后会实际操作电脑。</p>
         <div><select aria-label="快速烧录端口" value={ports.some(p=>p.port===port)?port:''} onChange={e=>setPort(e.target.value)}>
