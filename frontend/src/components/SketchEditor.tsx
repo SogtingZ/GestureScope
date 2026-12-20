@@ -1,3 +1,5 @@
+import CodePane from './CodePane'
+import CodeAgent from './CodeAgent'
 import { useState, useEffect, useRef } from 'react'
 import { api } from '../lib/api'
 import type { FirmwareStatus } from '../types'
@@ -13,11 +15,12 @@ export default function SketchEditor({status,dirty,setDirty,refresh}:Props) {
   const [note,setNote]=useState('')
   const [busy,setBusy]=useState(false)
   const [reload,readAgain]=useState(0)
+  const latestSha=useRef('')
   const version=useRef(0)
-  function load(d:Doc) {setDoc(d);change(d.content);setDirty(false)}
+  function load(d:Doc) {latestSha.current=d.sha;setDoc(d);change(d.content);setDirty(false)}
   useEffect(()=>{
     let stop=false, pending=false
-    let current=''
+    latestSha.current=''
     const check=async()=>{
       if(pending || !name) return
       const generation=version.current
@@ -25,10 +28,10 @@ export default function SketchEditor({status,dirty,setDirty,refresh}:Props) {
       try {
         const d=await api<Doc>('/api/firmware/file?'+new URLSearchParams({name,directory}))
         if(stop || generation!==version.current) return
-        if(current!==d.sha){
-          if(current && documentRef.current.dirty) {setNote('磁盘已更新，请复制当前草稿后重新载入并合并');return}
-          if(current)refresh()
-          current=d.sha;load(d);setNote('磁盘已同步')
+        if(latestSha.current!==d.sha){
+          if(latestSha.current && documentRef.current.dirty) {setNote('磁盘已更新，请复制当前草稿后重新载入并合并');return}
+          if(latestSha.current)refresh()
+          load(d);setNote('磁盘已同步')
         }
       } catch(e){if(!stop)setNote(String(e))}
       finally{pending=false}
@@ -64,8 +67,9 @@ export default function SketchEditor({status,dirty,setDirty,refresh}:Props) {
       <button className="btn primary" disabled={busy || !dirty} onClick={save}>保存到磁盘</button>
     </div>
     <p>{dirty?'● 未保存 · ':''}{note}　·　{doc?.sha.slice(0,12)}　·　IDE 保存后自动读取，网页保存后请在 IDE 重新载入。独立编译前请重新生成构建头。</p>
-    <textarea aria-label="草图源码" spellCheck={false} wrap="off" value={text} readOnly={!doc || busy}
-      onChange={e=>{change(e.target.value);setDirty(e.target.value!==doc?.content)}}
-      onKeyDown={e=>{if((e.ctrlKey||e.metaKey)&&e.key==='s'){e.preventDefault();void save()}}}/>
+    {doc&&<div className="editor-body">
+      <CodePane key={name} value={text} locked={busy} save={()=>void save()} onChange={s=>{change(s);setDirty(s!==doc.content)}}/>
+      <CodeAgent key={name+doc.sha} name={name} sha={doc.sha} directory={directory} text={text} busy={busy} apply={s=>{change(s);setDirty(true);setNote('已应用建议，保存前可以撤销')}}/>
+    </div>}
   </section>
 }

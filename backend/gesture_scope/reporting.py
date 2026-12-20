@@ -30,7 +30,7 @@ def evidence(records):
     stats = next((f for f in reversed(frames) if f["type"] == "stats"), {})
     boot = next((f for f in reversed(frames) if f["type"] in ("hello", "heartbeat")), {})
     return {
-        "device": {k:boot[k] for k in ("build_id","firmware_version","phase","init_step","init_status","control") if k in boot},
+        "device": {k:boot[k] for k in ("build_id","firmware_version","phase","init_step","init_status","init_message","init_code","probes","probe_errors","control") if k in boot},
         "sensor_counters": {k:stats[k] for k in ("polls","transfer_not_ready","matched_frames","unmatched_frames","i2c_read_failures","short_reads","config_errors") if k in stats},
         "trajectory_hints": dict(Counter(r["trajectory"]["class"] for r in records if r.get("trajectory"))),
         "events_with_xyz": sum(f.get("position_valid") is True and bool(f.get("xyz")) for f in events),
@@ -77,7 +77,7 @@ def render(session, records, trials, skipped, state=None, log=False):
             elif kind == "error":
                 msg = r.get("code")
             else:
-                msg = " ".join(f"{k}={f[k]}" for k in ("boot_id","build_id","step","status","phase","init_step","init_status","matched_frames","unmatched_frames","i2c_read_failures","short_reads") if k in f)
+                msg = " ".join(f"{k}={f[k]}" for k in ("boot_id","build_id","step","status","phase","init_step","init_status","init_message","init_code","probes","probe_errors","matched_frames","unmatched_frames","i2c_read_failures","short_reads") if k in f)
             lines.append(f"|{r.get('host_ms')}|{kind}|{f.get('seq','—')}|{msg}|")
     else:
         rate = f"{ts['correct_rate']:.1%}" if ts["completed"] else "无已完成标注，暂不计算"

@@ -25,6 +25,8 @@ class GestureEngine {
   uint16_t lastTouch=0;
   uint32_t lastAction=0, tapTime=0, lastPoint=0, firstPoint=0, holdStart=0, swipeStart=0;
   uint32_t multiStart=0, lastTapResult=0, lastMotion=0;
+  bool recovering=false;
+  uint32_t lastBad=0;
   bool acted=false, hadTap=false, tracking=false, arrived=false, held=false;
   bool lost=false, overlap=false, multiDone=false, motionAllowed=false, holdReady=false;
   int hx=0,hy=0,hz=0,sx=0,sy=0,px=0,py=0,mouseX=0,mouseY=0;
@@ -42,6 +44,8 @@ class GestureEngine {
     }
   }
   Decision allow(const char *id, uint8_t action, const char *reason, uint32_t now) {
+    if((Tune::mode==1 && action>2) || (Tune::mode==2 && (action<=4 || action>8)))
+      return Decision(id,"conflict","mode_filter");
     if(acted && now-lastAction<Tune::cooldownMs)
       return Decision(id,"cooldown_blocked","action_spacing");
     acted=true; lastAction=now;
@@ -67,7 +71,7 @@ class GestureEngine {
   }
  public:
   int dx=0,dy=0;
-  bool following() const { return held && Tune::pointer; }
+  bool following() const { return held && Tune::pointer && Tune::mode!=1; }
   bool pendingClick() const { return waitingPad!=0; }
   // Called even when the chip sends no new frame. No delay() in the click timer.
   Decision tick(uint32_t now) {
@@ -86,11 +90,13 @@ class GestureEngine {
     const uint8_t taps=(edge>>5)&31, doubles=(edge>>10)&31, contact=f.touch&31;
     lastRaw=f.raw;lastTouch=f.touch;
     const bool good=f.running && !(Tune::rejectClipping && f.clipped);
-    if(!good){
+    if(!good){recovering=true;lastBad=now;}
+    if(recovering && now-lastBad>=Tune::recoveryMs)recovering=false;
+    if(!good || recovering){
       bool cancelled=waitingPad!=0;
       waitingPad=0; leave();
       if(cancelled || newGesture || edge)
-        return Decision("blocked","quality_blocked",!f.running?"dsp_off":"clipping");
+        return Decision("blocked","quality_blocked",!f.running?"dsp_off":f.clipped?"clipping":"recovering");
       return Decision();
     }
     if(tracking && now-lastPoint>=Tune::leaveMs)leave();
@@ -157,6 +163,9 @@ class GestureEngine {
       if(waitingPad || contact || multiDone)return Decision(id,"conflict","touch_priority");
       if(Tune::directionGuard && f.raw<=5 && geometric && geometric!=f.raw)
         return Decision(id,"conflict","opposite_path");
+      if(Tune::requirePath && (f.raw<=5 ? geometric!=f.raw :
+           (!tracking || count<5 || now-lastPoint>Tune::maxGapMs || path<Tune::swipeTravel)))
+        return Decision(id,"conflict","missing_path");
       return allow(id,f.raw-1,"chip",now);
     }
     if((edge&31) && !waitingPad)return Decision("touch","contact","no_click_on_contact");
@@ -176,7 +185,7 @@ class GestureEngine {
     }
     if(arrived && !held && now-holdStart>=Tune::holdMs){
       held=true;mouseX=f.x;mouseY=f.y;lastMotion=now;
-      return Decision("hover","state","stable_xyz",Tune::pointer?10:0);
+      return Decision("hover","state","stable_xyz",following()?10:0);
     }
     if(following() && !gap && now-lastMotion>=16){
       int x=f.x-mouseX,y=f.y-mouseY;

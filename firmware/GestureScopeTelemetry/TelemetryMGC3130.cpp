@@ -29,7 +29,13 @@ uint32_t TelemetryMGC3130::little32(const uint8_t *p) {
 }
 
 void TelemetryMGC3130::tsInput(void) { pinMode(_tsPin, INPUT); }
-void TelemetryMGC3130::tsOutput(void) { pinMode(_tsPin, OUTPUT); }
+void TelemetryMGC3130::tsOutput(void) {
+#ifdef ESP32
+  pinMode(_tsPin, OUTPUT_OPEN_DRAIN);
+#else
+  pinMode(_tsPin, OUTPUT);
+#endif
+ }
 void TelemetryMGC3130::tsWrite(uint8_t mode) { digitalWrite(_tsPin, mode); }
 uint8_t TelemetryMGC3130::tsRead(void) { return digitalRead(_tsPin); }
 
@@ -48,15 +54,20 @@ bool TelemetryMGC3130::begin(void) {
 #endif
   tsInput();
   reset();
-  const uint8_t disableTouch[] = {0x97, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x08, 0x00, 0x00, 0x00};
-  const uint8_t disableApproach[] = {0x97, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00};
-  if (configureRuntime(disableTouch, sizeof(disableTouch)) != 0) return false;
-  if (configureRuntime(disableApproach, sizeof(disableApproach)) != 0) return false;
-  if (disableAirWheel() != 0) return false;
-  if (disableGestures() != 0) return false;
-  if (enableDataOutput() != 0) return false;
-  if (lockDataOutput() != 0) return false;
+  // Configure each feature once in the runtime, with its own diagnostic.
   return true;
+}
+
+int8_t TelemetryMGC3130::calibrate() {
+  const uint8_t cmd[12]={0,0x10};
+  return configureRuntime(cmd,sizeof(cmd));
+}
+
+void TelemetryMGC3130::requestSnapshot(){
+  // One-shot 0x91 only when the usual change-driven stream goes quiet.
+  const uint8_t cmd[12]={0xA2,0,0,0,0x1E,0,0,0,0xFF,0xFF,0xFF,0xFF};
+  ++requests;
+  if(setRuntimeParameter(cmd,sizeof(cmd))!=sizeof(cmd))++requestErrors;
 }
 
 uint8_t TelemetryMGC3130::setRuntimeParameter(const void *pBuf, size_t size) {
@@ -67,7 +78,8 @@ uint8_t TelemetryMGC3130::setRuntimeParameter(const void *pBuf, size_t size) {
   _pWire->write((uint8_t)0x00);
   _pWire->write((uint8_t)0xA2);
   for (size_t i = 0; i < size; ++i) _pWire->write(bytes[i]);
-  if (_pWire->endTransmission() != 0) return 0;
+  uint8_t error = _pWire->endTransmission();
+  if(error){configCode=1000+error;return 0;}
   ++_counters.config_writes;
   return (uint8_t)size;
 }
@@ -80,9 +92,8 @@ uint8_t TelemetryMGC3130::readConfig(void *pBuf, size_t size) {
   size_t index = 0;
   while (_pWire->available() && index < size) out[index++] = (uint8_t)_pWire->read();
   while (index < size) out[index++] = 0;
-  tsWrite(HIGH);
-  tsInput();
-  delay(5);
+  tsInput();  // release, never actively drive high
+  delay(1);
   return received;
 }
 
@@ -91,11 +102,13 @@ int8_t TelemetryMGC3130::configureRuntime(const uint8_t *pBuf, size_t size) {
   memset(recvBuf, 0, sizeof(recvBuf));
   // Pending boot / sensor messages are not acknowledgements.
   if (setRuntimeParameter(pBuf, size) == size) {
-    for (int n = 0; n < 100; ++n) {
+    configCode=2000; // acknowledgement timeout
+    for (int n = 0; n < 180; ++n) {
       if (tsRead() != LOW) { delay(1); continue; }
       if (readConfig(recvBuf, 16) != 16 || recvBuf[0] != 16 ||
           recvBuf[3] != 0x15 || recvBuf[4] != 0xA2) continue;
-      if (little16(recvBuf + 6) == 0) return 0;
+      configCode=little16(recvBuf+6);
+      if (configCode == 0) return 0;
       break;
     }
   }
@@ -171,9 +184,8 @@ uint8_t TelemetryMGC3130::readSensor(void *pBuf, size_t size) {
   size_t index = 0;
   while (_pWire->available() && index < size) out[index++] = (uint8_t)_pWire->read();
   while (index < size) out[index++] = 0;
-  tsWrite(HIGH);
-  tsInput();
-  delay(5);
+  tsInput();  // release, never actively drive high
+  delay(1);
   return received;
 }
 
@@ -196,6 +208,10 @@ void TelemetryMGC3130::sensorDataRecv(void) {
   if (!_diag.read_ok) {
     if (received == 0) ++_counters.i2c_read_failures;
     else ++_counters.short_reads;
+    return;
+  }
+  if(pbuf[3]==0x15 && pbuf[4]==0xA2){
+    if(little16(pbuf+6)!=0)++requestErrors;
     return;
   }
   ++_counters.frames_received;

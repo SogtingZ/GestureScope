@@ -87,7 +87,7 @@ export default function FirmwareView({ state, build, onNotify }: Props) {
       setCliPath(firmware.cli_config.cli_path || 'arduino-cli')
       setFqbn(firmware.cli_config.fqbn || '')
       setBoardOptions(firmware.cli_config.board_options || '')
-      setPort(firmware.cli_config.port || portResult.ports[0]?.port || '')
+      setPort(state.source==='serial'&&state.windows_port.port || firmware.cli_config.port || (portResult.ports.length===1?portResult.ports[0].port:''))
       setPorts(portResult.ports)
     } catch (error) {
       if (showError) onNotify(error instanceof Error ? error.message : '读取固件状态失败', 'error')
@@ -120,13 +120,24 @@ export default function FirmwareView({ state, build, onNotify }: Props) {
     } finally { setBusy(false) }
   }
 
+  async function preset(id:string){
+    setBusy(true)
+    try{
+      const result=await api<{board:string}>('/api/firmware/preset/'+id,{method:'POST'})
+      await loadStatus(true)
+      setFqbn(result.board);setBoardOptions('')
+      onNotify(id==='project'?'已链接项目原稿':'已创建独立草图，可直接编译。原文件未改动。','info')
+    }catch(e){onNotify(String(e),'error')}finally{setBusy(false)}
+  }
+
   async function startBuild(action: 'compile' | 'upload') {
     if (action === 'upload') {
-      const confirmed = window.confirm('上传会重启 Nano ESP32 并替换板上的程序。请确认目标串口、FQBN 和键鼠开关。启用 HID 后可能触发翻页、滚动与点击。继续上传？')
+      const confirmed = window.confirm('将上传 '+sketchPath+' 到 '+port+'。若当前正采集该串口，将先结束并保存会话。上传会重启 Nano ESP32 并替换板上的程序。请确认目标串口、FQBN 和键鼠开关。启用 HID 后可能触发翻页、滚动与点击。继续上传？')
       if (!confirmed) return
     }
     setBusy(true)
     try {
+      if(action==='upload' && state.source==='serial' && state.windows_port.port===port)await api('/api/disconnect',{method:'POST'})
       await api('/api/firmware/build', {
         method: 'POST',
         body: JSON.stringify({ action, cli_path: cliPath, fqbn, board_options: boardOptions, port, sketch_path: sketchPath }),
@@ -150,14 +161,35 @@ export default function FirmwareView({ state, build, onNotify }: Props) {
   const currentBuild = build ?? status?.build
   const activeBuild = currentBuild && ['queued', 'compiling', 'uploading'].includes(currentBuild.phase)
   const source = status?.source
-  const match = status?.source_vs_device ?? 'unknown'
-  const matchText = match === 'match' ? '磁盘快照与自报构建一致' : match === 'mismatch' ? '快照与运行构建不一致' : '尚无可比较的运行构建'
+  const match = state.source === 'simulator' ? 'unknown' : status?.source_vs_device ?? 'unknown'
+  const matchText = state.source === 'simulator' ? '模拟通道，无需比对板卡版本' : match === 'match' ? '磁盘快照与自报构建一致' : match === 'mismatch' ? '快照与运行构建不一致' : '尚无可比较的运行构建'
   const matchTone = match === 'match' ? 'good' : match === 'mismatch' ? 'bad' : 'neutral'
   const buildStep = currentBuild?.phase ?? 'idle'
+  const firstError = (buildStep.endsWith('failed') || buildStep === 'error') &&
+    (currentBuild?.logs?.find(line => /error:|failed|fatal error|not installed|not found|permission denied|access is denied|no dfu|无法|错误|失败/i.test(line)) || currentBuild?.message)
   const phaseIndex = buildStep === 'verified' ? 4 : buildStep === 'upload_reported_waiting_device' ? 3 : buildStep === 'uploading' ? 2 : ['queued', 'compiling', 'compiled'].includes(buildStep) ? 1 : -1
 
   return (
     <div className="firmware-layout">
+      <section className="panel launch">
+        <h2>快速烧录 · Nano ESP32</h2>
+        <p>① 选择模式创建新副本，原草图和旧副本都保留。已修改当前草图时，直接从第 ② 步开始。</p>
+        <div>{[['observe','纯观测 · 推荐'],['ppt','PPT · 左右翻页'],['mouse','鼠标 · 跟随与点击'],['project','回到项目原稿']].map(([id,label])=><button key={id} disabled={busy||dirty||!!activeBuild} className="btn" onClick={()=>void preset(id)}>{label}</button>)}</div>
+        <p>当前目录　<code>{status?.sketch_path || '读取中'}</code></p>
+        <p>② 确认端口，手离开感应区，关闭 IDE 串口监视器。PPT 和鼠标副本烧录后会实际操作电脑。</p>
+        <div><select aria-label="快速烧录端口" value={ports.some(p=>p.port===port)?port:''} onChange={e=>setPort(e.target.value)}>
+          <option value="">请选择端口</option>{ports.map(p=><option key={p.port} value={p.port}>{p.port} · {p.description}</option>)}</select>
+          <button className="btn" onClick={()=>api<{ports:PortInfo[]}>('/api/ports').then(r=>setPorts(r.ports)).catch(e=>onNotify(String(e),'error'))}>刷新端口</button>
+          <button className="btn" disabled={!status||dirty||busy||!!activeBuild||sketchPath!==status.sketch_path} onClick={()=>void startBuild('compile')}>检查编译</button>
+          <button className="btn primary" disabled={!status||dirty||busy||!!activeBuild||sketchPath!==status.sketch_path||!ports.some(p=>p.port===port)} onClick={()=>void startBuild('upload')}>编译并烧录…</button>
+        </div>
+        <p>③ {currentBuild?.message || '等待操作'}　上传后返回「实时观测」刷新串口并重新连接。找不到 CLI 时可在下方填写路径。</p>
+        {firstError && <div role="alert"><strong>日志中首条错误线索</strong><pre>{firstError}</pre>
+          <p>{/platform|not installed|fqbn/i.test(firstError) ? '打开 Arduino IDE 开发板管理器，安装 Arduino ESP32 Boards，再检查编译。' : buildStep === 'upload_failed' ? '请关闭串口监视器，检查数据线并刷新端口，再试一次。' : '请下载日志，保留这一行和前后的详细信息。'}</p></div>}
+        {currentBuild?.logs?.length ? <details open={buildStep.endsWith('failed')}><summary>编译与上传日志 · 点击查看</summary><pre>{currentBuild.logs.join('\n')}</pre><button className="btn" onClick={()=>{
+          const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([currentBuild.logs.join('\n')],{type:'text/plain'}));a.download='GestureScope-build.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000)
+        }}>下载日志</button></details>:null}
+      </section>
       <section className="panel identity-panel">
         <div className="panel-heading">
           <div><span className="eyebrow">THREE RECORDS · DO NOT MERGE</span><h2>源码、构建与板卡自报</h2></div>

@@ -12,12 +12,15 @@ int main(){
   const char* names[]={"garbage","flick_lr","flick_rl","flick_du","flick_ud","circle_cw","circle_ccw"};
   for(int code=1;code<=7;code++){
     GestureEngine g;
-    check(g.observe(point(0,0,code,0,false)),names[code-1],code-1);
+    check(g.observe(point(0,0,code,0,false)),names[code-1],0);
     assert(!g.observe(point(20,0,code)).id);
     g.observe(point(60));
     Decision d=g.observe(point(85,0,code));
     assert(!d.action);
   }
+  GestureEngine yes;
+  for(int i=0;i<5;i++)yes.observe(point(i*45,10000+4000*i));
+  check(yes.observe(point(225,30000,2)),"flick_lr",1);
   GestureEngine t;
   check(t.observe(point(0,0,0,16)),"touch",0);
   assert(t.observe(point(30,0,0,512)).pending);

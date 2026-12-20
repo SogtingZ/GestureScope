@@ -549,7 +549,10 @@ class ScopeService:
             stream["heartbeats"] += 1
             stream["last_heartbeat_host_ms"] = host_ms
             if isinstance(payload.get("phase"), str):
-                firmware["phase"] = payload["phase"]
+                firmware["phase"] = ("running_no_position" if payload["phase"]=="running" and
+                                     self._state["position"]["status"]=="invalid" else payload["phase"])
+            if "mode" in payload:
+                firmware["config"]["mode"]=payload["mode"]
             if payload.get("control"):
                 firmware["config"]["profile"] = payload["control"]
             init_ok = payload.get("init_ok")
@@ -560,7 +563,7 @@ class ScopeService:
                         firmware["failed_steps"] = [f for f in firmware["failed_steps"] if f.get("step")!=completed]
             step = payload.get("init_step")
             if isinstance(step, str) and firmware["init_steps"].get(step,{}).get("status") != payload.get("init_status"):
-                firmware["init_steps"][step] = {"step": step, "status": payload.get("init_status"), "message": "心跳补报最近步骤"}
+                firmware["init_steps"][step] = {"step": step, "status": payload.get("init_status"), "message": payload.get("init_message") or "心跳补报最近步骤", "return_code":payload.get("init_code")}
                 if payload.get("init_status") == "failed":
                     firmware["failed_steps"] = [firmware["init_steps"][step]]
             if from_serial and payload.get("build_id") and not firmware.get("build_id") and payload.get("boot_id"):

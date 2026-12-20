@@ -36,7 +36,7 @@ export const labels: Record<string,string> = {
   opening:'连接中', idle:'未连接', running:'运行中', waiting:'等待握手', initializing:'初始化中',
   running_no_position:'运行中 · 无定位', degraded_dsp_not_running:'DSP 暂停', init_failed:'初始化失败',
   waiting_for_data:'初始化完成 · 等待数据', open:'已打开', absent:'未发现', error:'异常', busy:'被占用',
-  i2c_scan:'I²C 扫描', sensor_reset_begin:'复位配置', airwheel_off:'关闭转轮', gestures_on:'开启手势',
+  approach_off:'关闭低功耗接近',data_output_enable:'启用坐标与手势输出',calibrate:'空场校准',i2c_scan:'I²C 扫描', sensor_reset_begin:'复位配置', airwheel_off:'关闭转轮', gestures_on:'开启手势',
   touch_on:'开启触摸', data_output_lock:'锁定输出', ok:'通过', failed:'失败', retrying:'重试', start:'进行中', skipped:'跳过',
 }
 export const live = (s:ScopeState) => s.link.status === 'streaming' && s.windows_port.status === 'open'

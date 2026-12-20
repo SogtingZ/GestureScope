@@ -15,7 +15,7 @@ import {
   RefreshCw,
   Usb,
 } from 'lucide-react'
-import { api } from '../lib/api'
+import { api, downloadExport } from '../lib/api'
 import { fmtMs, frameOf, semanticsOf, shortHex } from '../lib/format'
 import type { Finding, RecordEnvelope, Scenario, ScopeState } from '../types'
 import { TimeSeries, XYPlot } from './CanvasChart'
@@ -142,12 +142,12 @@ function GestureBadge({latest, event, state}:{latest:RecordEnvelope|null;event:R
   const Icon = icons[id??''] ?? AudioLines
   const f=latest?.frame
   const status=!live(state)?'等待连接':f?.tap_pending && (latest?.host_ms??0)>(event?.host_ms??0)?'等待第二击':progress(latest??undefined)?'正在识别':f?.pointer_active?'指针跟随中':'监听中'
-  const reason:Record<string,string>={chip:'芯片手势',chip_double:'芯片双击',two_taps:'同电极两次轻击',tap_confirmed:'单击窗口结束',demo:'模拟序列',opposite_path:'方向与轨迹冲突',touch_priority:'触摸优先',pointer_active:'跟随中，暂停翻页',clipping:'信号削顶',dsp_off:'DSP 未运行',path_fallback:'轨迹补判',electrode_overlap:'多电极重叠',action_spacing:'冷却期内',stable_xyz:'三轴稳定',position_dwell:'持续有效定位',no_click_on_contact:'仅接触',late_double:'迟到的双击',garbage_model:'芯片拒识'}
+  const reason:Record<string,string>={missing_path:'轨迹不足，未执行',mode_filter:'当前模式已过滤',recovering:'等待信号恢复',chip:'芯片手势',chip_double:'芯片双击',two_taps:'同电极两次轻击',tap_confirmed:'单击窗口结束',demo:'模拟序列',opposite_path:'方向与轨迹冲突',touch_priority:'触摸优先',pointer_active:'跟随中，暂停翻页',clipping:'信号削顶',dsp_off:'DSP 未运行',path_fallback:'轨迹补判',electrode_overlap:'多电极重叠',action_spacing:'冷却期内',stable_xyz:'三轴稳定',position_dwell:'持续有效定位',no_click_on_contact:'仅接触',late_double:'迟到的双击',garbage_model:'芯片拒识'}
   return <article className="panel result-panel">
     <div className="panel-heading"><h2>手势识别</h2><span className={'listen'+(live(state)?' on':'')}>{status}</span></div>
     <div className="result-core" key={event?.host_ms??0}>
       <div className="medallion"><Icon size={49} strokeWidth={1.75}/></div>
-      <strong>{event ? eventTitle(event) : '等待手势'}</strong>
+      <strong>{['conflict','quality_blocked','cooldown_blocked'].includes(policy?.decision??'')?'拦截 · ':''}{event ? eventTitle(event) : '等待手势'}</strong>
       <span>{event ? '最近一次 · '+fmtMs(event.host_ms)+' · '+(reason[policy?.reason??'']??policy?.decision_label??'事件') : '识别后将在这里显示结果'}</span>
     </div>
     <div className="result-action"><span><MousePointer2 size={17}/>{policy?.decision==='state'?'状态变化':policy?.mirror_only===false?'键鼠模式':'动作预览'}</span>
@@ -262,6 +262,12 @@ export default function LiveView({ state, samples, events, findings, scenarios, 
     } finally { setBusy(false) }
   }
 
+  const recent=samples.slice(-100)
+  const field=recent.filter(r=>Number(r.frame?.output_mask)&16).length
+  const clipped=recent.filter(r=>r.frame?.clipping).length
+  const valid=recent.filter(r=>r.frame?.position_valid).length
+  const failed=state.firmware.failed_steps.at(-1)
+  const problem=failed || (recent.length>0 && !valid)
   const xyz=latest?.frame?.position_valid ? latest.frame.xyz : null
   return (
     <div className="view-stack live-view">
@@ -294,6 +300,13 @@ export default function LiveView({ state, samples, events, findings, scenarios, 
       </div>
       {state.source==='serial' && <div className={'serial-banner status-'+state.windows_port.status}>
         <span className="pulse-dot"/><strong>{state.windows_port.port}</strong>{state.windows_port.detail}</div>}
+      {state.source!=='idle' && (problem||state.source==='serial') && <div className="panel probe-card">
+        <div><strong>{failed?'初始化失败 · '+failed.step:recent.length?'定位检查 · 最近 '+recent.length+' 帧':'等待传感器数据'}</strong>
+        <span>含 XYZ 字段 {field}　有效 {valid}　削顶 {clipped}　探测请求 / 失败 {String(state.stream.latest_stats.probes??'—')} / {String(state.stream.latest_stats.probe_errors??'—')}</span>
+        {problem&&<p>{failed?failed.message:!field?'数据包不含 XYZ 字段。核对板上固件版本和输出掩码 bit 4。':clipped?'出现削顶。移开手和金属物，断电重启，初始化期间保持感应区空置，再从远处慢慢靠近。':'已收到位置字段，但芯片未标记有效。手离开后复位，等初始化完成，再无遮挡从边缘缓慢移入。'}</p>}
+        </div>
+        <button className="btn" disabled={!state.session_id} onClick={()=>downloadExport('/api/sessions/'+state.session_id+'/export/jsonl','GestureScope-'+state.session_id+'.jsonl.gz').catch(e=>onNotify(String(e),'error'))}>保存诊断数据</button>
+      </div>}
       {activeFindings.length>0 && <div className="finding-strip">
         {activeFindings.map(f=><div className={'inline-finding '+f.severity} key={f.id}><AlertTriangle size={15}/><div><strong>{f.title}</strong><span>{f.summary}</span></div></div>)}
       </div>}

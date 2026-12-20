@@ -36,7 +36,8 @@ def test_cpp_driver_and_protocol(tmp_path):
     assert events[1]["gesture_id"]=="approach"
     assert events[2]["gesture_code"]==3 and events[2]["xyz"] is None
     assert rows[-1]["short_reads"]==1
-    assert rows[-2]["init_step"]=="data_output_lock"
+    assert rows[-2]["init_step"]=="calibrate"
+    assert events[0]["policy"]["reason"]=="missing_path"
 
 
 @pytest.mark.asyncio

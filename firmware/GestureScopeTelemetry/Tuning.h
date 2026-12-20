@@ -6,6 +6,12 @@
 #define GESTURE_SCOPE_HID 0
 #endif
 namespace Tune {
+// 0 全部，1 仅水平翻页，2 鼠标。模式不能绕开 HID 总开关。
+constexpr int mode = 0;
+constexpr bool requirePath = true;   // 划动需要方向匹配的轨迹，画圈至少需要连续定位
+constexpr uint32_t probeMs = 250;    // 空闲时请求状态快照，0 关闭
+constexpr uint32_t recoveryMs = 450; // 削顶或 DSP 停止后的静默期
+static_assert(mode>=0 && mode<=2 && (!probeMs || probeMs>=100), "Check mode / probe period");
 constexpr uint32_t cooldownMs = 320;       // 翻页、画圈等动作之间的最短间隔
 constexpr uint32_t doubleMs = 380;         // 等待第二次 Tap，同电极优先
 constexpr uint32_t tapDebounceMs = 65;     // 短于此值的抖动不算第二击

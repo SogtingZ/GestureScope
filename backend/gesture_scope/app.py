@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import __version__, editor, reporting
+from . import __version__, editor, reporting, workbench
 from .ai_service import AIUnavailable, AgentService
 from .exporting import export_jsonl_gz, export_summary_csv
 from .semantics import EXPECTED_OPTIONS
@@ -76,6 +76,15 @@ class SourceEdit(BaseModel):
     directory: str
     sha: str
     content: str = Field(max_length=1048576)
+
+
+class Proposal(SourceEdit):
+    consent: bool = False
+    prompt: str = Field(min_length=1,max_length=8000)
+    base_url: str
+    model: str
+    api_key: str | None = None
+    content: str = Field(min_length=1,max_length=120000)
 
 
 class SketchSelect(BaseModel):
@@ -379,7 +388,7 @@ def create_app(
             "source": source,
             "device_reported_build_id": reported,
             "source_vs_device": match,
-            "cli_config": svc.storage.get_setting("cli_config", {"cli_path": "arduino-cli", "fqbn": "", "board_options": "", "port": ""}),
+            "cli_config": svc.storage.get_setting("cli_config", {"cli_path": workbench.find_cli(), "fqbn": workbench.BOARD, "board_options": "", "port": ""}),
             "sketch_path": svc.storage.get_setting("sketch_path", str(svc.project_root / "firmware" / "GestureScopeTelemetry")),
             "limits": "外部 Arduino IDE 的当前板卡下拉框、未保存编辑内容和上传进度不可由本工具读取。只有本工具发起的 CLI 上传具有准确进度；外部上传仅能从新 boot_id/build_id 握手推断结果。",
         }
@@ -415,6 +424,26 @@ def create_app(
             raise HTTPException(409, str(exc)) from exc
         except (ValueError, OSError) as exc:
             raise HTTPException(400, str(exc)) from exc
+
+    @app.post("/api/firmware/preset/{mode}")
+    async def choose_preset(mode: Literal["observe","ppt","mouse","project"], svc: ScopeService = Depends(get_service)):
+        try:
+            root = await asyncio.to_thread(workbench.preset,svc.project_root,svc.data_dir,mode)
+            info = svc.firmware.inspect(root)
+            svc.storage.set_setting("sketch_path",info["sketch_dir"])
+            return {"directory":info["sketch_dir"],"board":workbench.BOARD}
+        except (ValueError,OSError) as exc:
+            raise HTTPException(400,str(exc)) from exc
+
+    @app.post("/api/firmware/propose")
+    async def propose_edit(body: Proposal, svc: ScopeService = Depends(get_service)):
+        try:
+            doc=editor.edit(linked_root(svc, body.directory),body.name)
+            if doc["sha"]!=body.sha:
+                raise HTTPException(409,"源文件已改变，请先合并磁盘版本")
+            return await workbench.propose(svc.agent, body)
+        except (ValueError,OSError) as exc:
+            raise HTTPException(400,str(exc)) from exc
 
     @app.post("/api/firmware/prepare")
     async def prepare_firmware(svc: ScopeService = Depends(get_service)) -> dict[str, Any]:

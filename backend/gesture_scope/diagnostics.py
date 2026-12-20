@@ -214,6 +214,8 @@ def diagnose_records(
         for record, frame in current:
             if frame.get("type") == "init" and frame.get("step"):
                 latest_by_step[str(frame["step"])] = (record, frame)
+            if frame.get("type")=="heartbeat" and frame.get("init_status")=="failed" and frame.get("init_step"):
+                latest_by_step[str(frame["init_step"])]=(record,dict(frame,status="failed",message=frame.get("init_message")))
         for step, (record, frame) in latest_by_step.items():
             if frame.get("status") == "failed":
                 is_i2c = "i2c" in step.lower()
@@ -222,7 +224,7 @@ def diagnose_records(
                         "I2C_OR_INIT_FAILURE" if is_i2c else "INIT_STEP_FAILURE",
                         "critical",
                         "固件报告 I²C 扫描失败" if is_i2c else f"固件报告初始化步骤“{step}”失败",
-                        "该结论直接来自固件上报的步骤状态；它说明初始化没有完成，但不能单凭主机日志确定电气原因。",
+                        str(frame.get("message") or "初始化未完成，请检查固件上报的具体错误。"),
                         [{"kind": "init", "seq": frame.get("seq"), "host_ms": record.get("host_ms"), "value": step}],
                         ["核对供电、共地、SDA/SCL 与 EIO0/MCLR 接线。", "确认 0x42 能被找到且芯片配置步骤返回成功。"],
                         "high",
@@ -230,6 +232,12 @@ def diagnose_records(
                 )
                 break
 
+    # Distinguish capability from validity and ADC saturation.
+    masks = [f["output_mask"] for _,f in samples if isinstance(f.get("output_mask"),int)]
+    if masks and not any(m & 16 for m in masks):
+        findings.append(_finding("NO_XYZ_FIELD","warning","数据帧未包含 XYZ 字段",
+            "输出掩码 bit 4 始终为 0，先核对固件版本和输出配置。", [{"kind":"sample","label":"掩码","value":sorted(set(masks))}],
+            ["刷入纯观测预设，检查 data_output_enable 和 data_output_lock 两项。"]))
     # Position validity and coordinates.
     if samples and not any(f.get("position_valid") is True for _, f in samples+events):
         findings.append(

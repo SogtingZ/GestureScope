@@ -255,7 +255,7 @@ export default function DiagnosticsView({ state, events, findings, onNotify }: P
             <div className="chat-empty">
               <div className="prompt-glyph"><BrainCircuit size={28} /></div>
               <h3>让回答从数据开始</h3>
-              <p>模型只会得到此会话的统计、规则、有限事件片段和模拟标记，不含路径、用户名、实验备注或密钥。</p>
+              <p>这里发送问题和会话摘要，不自动读取源码。需要模型看代码时，去「设备与固件」单独确认发送当前文件。</p>
               <div className="suggestion-list">
                 {['为什么一直显示位置无效？请区分可能原因。', '查看当前规则，下一次应先验证什么？', '原始码 1 和没有手势有什么区别？'].map((suggestion) => <button key={suggestion} onClick={() => setInput(suggestion)}>{suggestion}</button>)}
               </div>

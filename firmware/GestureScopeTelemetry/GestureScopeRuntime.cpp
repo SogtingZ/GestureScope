@@ -23,7 +23,7 @@
 #include "TelemetryMGC3130.h"
 
 #ifndef GESTURE_SCOPE_FIRMWARE_VERSION
-#define GESTURE_SCOPE_FIRMWARE_VERSION "0.3.0"
+#define GESTURE_SCOPE_FIRMWARE_VERSION "0.3.1"
 #endif
 #ifndef GESTURE_SCOPE_BUILD_ID
 #define GESTURE_SCOPE_BUILD_ID "0000000000000000"
@@ -39,9 +39,11 @@
 static const uint8_t SAMPLE_RATE_HZ = 20;
 static const uint32_t SAMPLE_PERIOD_MS = 1000UL / SAMPLE_RATE_HZ;
 static GestureEngine engine;
-static String pendingFrame;
+static String pendingFrame, lastInitMessage;
+static uint32_t lastProbe=0;
+static int lastInitCode=0;
 static uint32_t pendingAt = 0;
-static const uint8_t MAX_INIT_ATTEMPTS = 10;
+static const uint8_t MAX_INIT_ATTEMPTS = 3;
 
 TelemetryMGC3130 sensor(EIO0_PIN, MCLR_PIN);
 
@@ -169,7 +171,7 @@ static void sendHello() {
 
 static void sendInit(const char *step, const char *status, uint8_t attempt, int code, const String &message, uint32_t nowMs) {
   String body;
-  lastInitStep = step;
+  lastInitStep = step;lastInitMessage=message;lastInitCode=code;
   lastInitStatus = status;
   if (strcmp(status, "ok") == 0) {
     if (initOk.length()) initOk += ',';
@@ -226,7 +228,13 @@ static void sendHeartbeat(uint32_t nowMs) {
   body += controlProfile();
   body += "\",\"init_ok\":[";
   body += initOk;
-  body += "]}";
+  body += "],\"init_message\":\"";
+  body += jsonEscape(lastInitMessage);
+  body += "\",\"init_code\":";
+  body += String(lastInitCode);
+  body += ",\"mode\":";
+  body += String(Tune::mode);
+  body += "}";
   sendBody(body);
 }
 
@@ -280,6 +288,10 @@ static void sendStats(uint32_t nowMs) {
   body += String((unsigned long)c.config_errors);
   body += ",\"last_read_count\":";
   body += String((unsigned)d.count);
+  body += ",\"probes\":";
+  body += String((unsigned long)sensor.requests);
+  body += ",\"probe_errors\":";
+  body += String((unsigned long)sensor.requestErrors);
   body += "}";
   sendBody(body);
 }
@@ -416,10 +428,12 @@ static int configureWithRetry(const char *step, int8_t (*operation)(), uint32_t 
       sendInit(step, "ok", attempt, result, "配置返回 0", nowMs);
       return 0;
     }
-    sendInit(step, "retrying", attempt, result, "配置返回值非 0，退避后重试", nowMs);
+    sendInit(step, "retrying", attempt, sensor.configCode, "等待配置确认，稍后重试", nowMs);
     delay(100);
   }
-  sendInit(step, "failed", MAX_INIT_ATTEMPTS, result, "达到最大重试次数", nowMs);
+  String why = sensor.configCode==2000 ? "未收到配置确认，检查 D2 / TS 与上拉" :
+               sensor.configCode>=1000 ? "I2C 写入失败，检查供电与接线" : "芯片拒绝参数，核对模块固件";
+  sendInit(step, "failed", MAX_INIT_ATTEMPTS, sensor.configCode, why+" #"+String(sensor.configCode), nowMs);
   return -1;
 }
 
@@ -451,31 +465,21 @@ void gestureScopeSetup() {
   sendInit("i2c_scan", "ok", 1, 0, "找到 0x42", nowMs);
 
   sendInit("sensor_reset_begin", "start", 1, -1, "复位并执行基线 begin 配置", nowMs);
-  bool beginOk = sensor.begin();
-  if (!beginOk) {
-    sendInit("sensor_reset_begin", "retrying", 2, -1, "基线配置未确认，重新复位", nowMs);
-    beginOk = sensor.begin();
-  }
-  if (!beginOk) {
-    sendInit("sensor_reset_begin", "failed", 1, -1, "begin 返回 false；保持不发射 HID", nowMs);
-    firmwarePhase = "init_failed";
+  sensor.begin();
+  sendInit("sensor_reset_begin","ok",1,0,"复位时序完成",nowMs);
+  if(configureWithRetry("approach_off", [](){return sensor.disableApproachDetection();},nowMs) ||
+     configureWithRetry("airwheel_off",noOperationAirwheelDisable,nowMs) ||
+     configureWithRetry("gestures_on",noOperationGestureEnable,nowMs) ||
+     configureWithRetry("touch_on",noOperationTouchEnable,nowMs) ||
+     configureWithRetry("data_output_enable",[](){return sensor.enableDataOutput();},nowMs) ||
+     configureWithRetry("data_output_lock",[](){return sensor.lockDataOutput();},nowMs) ||
+     configureWithRetry("calibrate",[](){return sensor.calibrate();},nowMs)){
+    firmwarePhase="init_failed";
     return;
   }
-  sendInit("sensor_reset_begin", "ok", 1, 0, "reset 与基线配置完成", nowMs);
-
-  if (configureWithRetry("airwheel_off", noOperationAirwheelDisable, nowMs) != 0) {
-    firmwarePhase = "init_failed";
-    return;
-  }
-  if (configureWithRetry("gestures_on", noOperationGestureEnable, nowMs) != 0) {
-    firmwarePhase = "init_failed";
-    return;
-  }
-  if (configureWithRetry("touch_on", noOperationTouchEnable, nowMs) != 0) {
-    firmwarePhase = "init_failed";
-    return;
-  }
-  sendInit("data_output_lock", "ok", 1, 0, "begin 已启用并锁定数据输出", nowMs);
+  delay(250);
+  nowMs=(uint32_t)(monotonicMicros()/1000ULL);
+  lastProbe=nowMs;
   sensorReady = true;
   firmwarePhase = "waiting_for_data";
   lastHeartbeatMs = nowMs;
@@ -539,7 +543,13 @@ void gestureScopeLoop() {
     sendStats(nowMs);
   }
 
-  if (!d.transfer_ready) delay(1);
+  if (!d.transfer_ready) {
+    if(Tune::probeMs && nowMs-lastSampleMs>=Tune::probeMs && nowMs-lastProbe>=Tune::probeMs){
+      lastProbe=nowMs;
+      sensor.requestSnapshot();
+    }
+    delay(1);
+  }
   uint32_t elapsedUs = (uint32_t)(micros() - loopStartUs);
   loopDurationsUs[loopDurationCursor] = elapsedUs;
   loopDurationCursor = (uint8_t)((loopDurationCursor + 1) % 64);

@@ -155,3 +155,23 @@ input::placeholder,textarea::placeholder{color:#8491ac}
  .phase-track{min-width:490px}.link-sketch-row label{flex-basis:100%}
 }
 @media(max-width:430px){.track-title span{font-size:10px}.chain-node{gap:3px}.status-chain{gap:5px}.nav-item strong{font-size:11px}.switcher.compact button{padding-inline:6px}}
+.launch{padding:18px 22px}.launch h2,.code-agent h3{margin:0 0 8px;font-size:17px}
+.launch>div{display:flex;flex-wrap:wrap;gap:9px}
+.launch p,.editor .code-agent p{font-size:13px;color:#bcc8e2;line-height:1.65;overflow-wrap:anywhere}
+.launch code{color:var(--cyan)}.launch select,.code-agent input{padding:8px;max-width:100%}
+.launch pre,.code-agent pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:330px;overflow:auto;background:#080f1d;padding:10px;border-radius:10px;font-size:12px}
+.editor-body{display:grid;grid-template-columns:minmax(0,1fr) minmax(285px,28%);gap:14px;padding:14px}
+.code-pane,.code-agent{min-width:0;border-radius:13px;background:#101628;overflow:hidden;border:1px solid var(--line)}
+.code-tools{padding:10px;display:flex;justify-content:space-between;color:var(--muted);font-size:12px}
+.code-pane .cm-editor{height:470px;background:#0a1020;font-size:14px}.code-pane .cm-scroller{font-family:var(--mono);line-height:1.6}
+.code-pane .cm-gutters{background:#10182b;color:#94a6c9}
+.code-agent{padding:14px;max-height:515px;overflow:auto}.editor .code-agent p{padding:0;margin:8px 0}
+.editor .code-agent textarea,.code-agent input{width:100%;margin:0 0 10px;line-height:1.55;font-size:13px}
+.editor .code-agent textarea{height:112px;padding:10px;font-family:inherit;white-space:pre-wrap}
+.agent-answer{white-space:pre-wrap;margin:10px 0;line-height:1.65;overflow-wrap:anywhere}.code-agent [role=alert]{color:#ffb88a}
+@media(max-width:950px){.editor-body{grid-template-columns:minmax(0,1fr)}.editor .panel-heading{flex-wrap:wrap}}
+
+.probe-card{padding:14px 18px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.probe-card span{margin-left:14px;font-size:12px;color:var(--muted)}
+.probe-card p{margin:5px 0 0;font-size:13px;color:#ffd097}
+.live-view .inline-finding span{overflow:visible;white-space:normal;display:block;max-height:none}

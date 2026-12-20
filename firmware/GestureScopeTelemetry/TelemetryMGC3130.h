@@ -71,6 +71,12 @@ class TelemetryMGC3130 {
   TelemetryMGC3130(uint8_t DPin, uint8_t MCLRPin, TwoWire *pWire = &Wire);
 
   bool begin(void);
+  int8_t enableDataOutput(void);
+  int8_t lockDataOutput(void);
+  int8_t calibrate();
+  void requestSnapshot();
+  int configCode = 0;
+  uint32_t requests = 0, requestErrors = 0;
   void reset(void);
   void sensorDataRecv(void);
 
@@ -96,8 +102,7 @@ class TelemetryMGC3130 {
 
  private:
   int8_t configureRuntime(const uint8_t *pBuf, size_t size);
-  int8_t enableDataOutput(void);
-  int8_t lockDataOutput(void);
+
   void tsInput(void);
   void tsOutput(void);
   void tsWrite(uint8_t mode);

@@ -4,6 +4,10 @@
 
 串口：115200 baud、8 数据位、无校验、1 停止位（8N1）。文本行只作可维护的传输格式；物理层是 Arduino Nano ESP32 的 USB 串口。
 
+## 0.3.1 增量
+
+MGC1 兼容旧记录。统计中的 probes 和 probe_errors 分别累计空闲快照请求和写入失败。缺少字段时按未知处理。初始化阶段报告配置步骤、编号和原因，心跳补报最近状态。missing_path、mode_filter、recovering 标识轨迹不足、模式过滤和信号恢复期，不能算作成功的键鼠输出。
+
 ## 0.3.0 增量
 
 0.3 保留 MGC1。详见 [固件说明](../firmware/GestureScopeTelemetry/README.md)。sample 与 event 可带 pointer_active、tap_pending 和 mouse_delta。event 增加 gesture_id 与 decided_ms。优先读取明确的 gesture_id，旧记录再回退到原始码与触摸位图。t_ms 为设备采集时刻，decided_ms 为决定时刻，host_ms 为主机收到记录的时刻。单击在第一个 Tap 后等待 380 ms，事件携带原采样快照，曲线扣除等待时间估算标点。试验按记录到达时间划窗。
