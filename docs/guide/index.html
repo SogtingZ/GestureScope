@@ -1,0 +1,164 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<title>Gesture Scope 0.3.0 · 组员使用指南</title>
+<style>
+@page{size:A4;margin:0}
+*{box-sizing:border-box}body{margin:0;background:#e2e7ee;color:#15223b;font:15.5px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;print-color-adjust:exact;-webkit-print-color-adjust:exact}
+section{width:210mm;height:296.8mm;margin:12px auto;position:relative;padding:14mm 16mm;background:white;break-after:page}
+section:last-child{break-after:auto}
+header,footer{display:flex;align-items:center;justify-content:space-between;color:#62718d;font-size:12px;font-weight:550;letter-spacing:.07em}
+header{padding-bottom:13px;border-bottom:1px solid #dce2ec}
+header b{color:#395cbb;letter-spacing:.12em}footer{position:absolute;bottom:12mm;left:16mm;right:16mm;border-top:1px solid #dce2ec;padding-top:12px}
+h1,h2,h3,p{margin:0}h1{font-size:42px;line-height:1.14;letter-spacing:-.028em;margin:24px 0 10px}h2{font-size:31px;line-height:1.32;letter-spacing:-.035em;margin:24px 0 8px}
+h3{font-size:18px;margin:19px 0 6px;color:#24468f}
+p{margin-bottom:8px}p.lead{font-size:16px;line-height:1.6;color:#4d607d;margin:0 0 17px}strong,b{font-weight:650}
+ol,ul{padding-left:23px;margin:6px 0 10px}li{padding-left:4px;margin:6px 0}li::marker{color:#315cca;font-weight:bold}
+aside{padding:13px 16px;border-radius:12px;background:#eef3ff;border-left:4px solid #5679df;margin-top:16px}
+aside.warn{background:#fff3e4;border-color:#ef973e;color:#633306}
+table{width:100%;border-collapse:collapse;font-size:14.5px;line-height:1.54;margin:8px 0 14px}th,td{text-align:left;vertical-align:top;padding:9px 10px;border-bottom:1px solid #e0e6ef}th{background:#192a49;color:#fff;font-weight:500}td:first-child{font-weight:600;color:#1b4384}tr:nth-child(odd) td{background:#f6f8fc}
+code{font: .92em/1.5 "SFMono-Regular",Consolas,monospace;color:#253f72;overflow-wrap:anywhere}
+img{display:block;width:100%;border-radius:12px;margin-top:12px}small{display:block;color:#596b88;font-size:13px;line-height:1.55;margin:6px 0 12px}
+a{color:#1e4fa9}a{text-decoration:none} .tight td{padding:7px 9px}
+.cover{background:radial-gradient(ellipse at right top,#253976 0,transparent 55%),#0e162a;color:white}
+.cover header,.cover footer,.cover small,.cover .lead{color:#c1ceeb}.cover header b,.cover h3{color:#77e7ef}.cover header,.cover footer{border-color:#435070}
+.cover img{border:1px solid #546187;box-shadow:0 15px 28px #070b1759}
+.index{display:grid;grid-template-columns:1fr 1fr;gap:0 28px;margin-top:9px}
+.index a{padding:12px 0;border-top:1px solid #425173;color:#fff;font-size:15.5px}.index b{color:#8be7ee;margin-right:13px}
+#start,#board,#debug{font-size:15px;line-height:1.58}
+#signal{font-size:15px;line-height:1.5}
+#signal img{width:88%;margin:10px auto 0}
+#signal td{padding:6px 9px;line-height:1.42}
+#signal h3,#start h3,#board h3{margin-top:14px}
+#signal table{margin:6px 0 10px}
+@media print{body{background:white}section{margin:0}}
+</style>
+<section class="cover" id="cover">
+<header><b>GESTURE SCOPE</b><span>实验组手册　/　v0.3.0</span></header>
+<h1>手势信号观测台<br>组员使用指南</h1>
+<p class="lead">MGC3130　×　Arduino Nano ESP32　·　Windows 实验与演示</p>
+<img src="live.png" alt="模拟画圈时的轨迹、识别结果和动作预览">
+<small>图 1　正常模拟场景。感应位置、手势事件和预计的电脑动作可在同一屏核对。</small>
+<h3>从哪里开始</h3>
+<div class="index"><a href="#start"><b>02</b>安装与第一次模拟</a><a href="#signal"><b>03</b>读懂轨迹、采样点和浮窗</a><a href="#board"><b>04</b>接线、上传与串口连接</a><a href="#actions"><b>05</b>手势动作速查与演示</a><a href="#edit"><b>06</b>编辑源码与灵敏度调参</a><a href="#trial"><b>07</b>做一次可复现的实验</a><a href="#debug"><b>08</b>定位问题与交接记录</a><a href="#actions"><b>HID</b>如何开启和停止键鼠输出</a></div>
+<footer><span>本手册中的界面均使用模拟数据</span><span>01　/　08</span></footer></section>
+<section id="start">
+<header><b>GESTURE SCOPE</b><span>01　/　第一次使用</span></header>
+<h2>先在 Windows 跑通一次模拟</h2>
+<p class="lead">准备完整的分享包、Python 3.10 或更新版本和桌面浏览器。此阶段无需 Arduino IDE、传感器和模型密钥。</p>
+<h3>1　解压并启动</h3>
+<ol><li>旧版正在运行时，先在网页结束会话，关闭旧版的后台窗口。将新版 ZIP 完整解压到新目录，例如 <code>D:\Lab\gesture-scope</code>。保留组员修改过的旧草图。</li>
+<li>打开 <code>windows</code> 文件夹，首次双击 <code>install_windows.bat</code>。这一步需要联网安装依赖。若提示缺少 <code>py</code>，安装带 Python Launcher 的 Python，在终端运行 <code>py -3 --version</code> 确认版本，再重试。</li>
+<li>双击 <code>start_gesture_scope.bat</code>，保留终端窗口。浏览器未自动打开时访问 <code>http://127.0.0.1:8765/</code>，确认左下角为 v0.3.0。以后启动只需这一步。</li></ol>
+<aside>看到空白页或旧版时，确认终端中实际端口，按 Ctrl + F5 强制刷新。直接打开 index.html 会缺少本地数据服务。端口已占用时，可在项目根目录的命令提示符运行 <code>windows\start_gesture_scope.bat --port 8766</code>。</aside>
+<h3>2　对照下面的时间检查结果</h3>
+<p>进入「实时观测」，选「模拟数据」和「正常轨迹与手势」，点「启动模拟」。轨迹约每 24 秒重复一次。再次启动会切换到新会话。</p>
+<table><tr><th>会话时间约</th><th>应看到的内容</th><th>核对项目</th></tr>
+<tr><td>0–3 秒</td><td>XYZ 跳动，约 2.4 秒右划</td><td>同时显示下一页预览</td></tr>
+<tr><td>4–13 秒</td><td>画圈、左划、上划、下划、反向圈</td><td>事件序列和橙线随之增加</td></tr>
+<tr><td>15–20 秒</td><td>单击、双击、接近、稳定悬停</td><td>短暂离场时坐标留空</td></tr></table>
+<h3>3　练习一次异常定位</h3>
+<p>选择「有帧但位置无效（全零）」后重新启动。链路仍在线，坐标显示横线，曲线出现红色区段。进入「诊断与助手」核对定位提示。结束会话后可从「离线回放」找到这次记录。</p>
+<aside class="warn">模拟只验证页面和记录流程。场景按预定时间发事件，不会控制电脑，不能用来估计传感器的识别率。</aside>
+<footer><span>启动顺序　安装一次 → 启动后台 → 打开浏览器</span><span>02　/　08</span></footer></section>
+<section id="signal">
+<header><b>GESTURE SCOPE</b><span>02　/　读懂观测页</span></header>
+<h2>看清一次动作的全过程</h2>
+<p class="lead">先看顶部四个状态，再看轨迹和右侧的最近事件。位置有效、手势被识别、电脑收到指令是三个可以分别检查的结果。</p>
+<table class="tight"><tr><th>端口</th><th>链路</th><th>传感器</th><th>位置</th></tr><tr><td>系统是否打开指定 COM</td><td>是否持续收到能通过校验的 MGC1 帧</td><td>固件是否完成初始化、DSP 是否运行</td><td>当前采样有没有可用的 XYZ</td></tr></table>
+<p>在「空间」画布水平拖动旋转，点「复位视角」恢复。切到「XY 平面」判断方向。下方数字是原始计数，不能直接换成厘米。高亮点显示最新有效位置，右侧卡片会保留上一次结果和它的会话时间。</p>
+<img src="signal.png" alt="三轴采样曲线与冻结检查"><small>图 2　冻结后将鼠标移到曲线，可读到序号、主机时间、XYZ 和当前状态。冻结只暂停这张图的滚动。</small>
+<table class="tight"><tr><th style="width:26%">图上标记</th><th>怎样解释</th></tr>
+<tr><td>青、紫、橙三条线</td><td>分别对应 X、Y、Z。每个点代表一条可绘制的记录。无效定位处断开，红区不能按全零轨迹解释。</td></tr>
+<tr><td>青色背景</td><td>芯片报告正在识别。它表示观测到的活动范围，无法还原芯片内部用了哪几个点。</td></tr>
+<tr><td>橙线和浅橙背景</td><td>橙线为事件。缺少进行标志时，浅橙色回看最多 600 ms。单击会按固件判定耗时回标到估算采集时刻。</td></tr>
+<tr><td>底部紫色短线</td><td>电脑从轨迹推测的候选。圆弧的一小段也可能像划动。只做排查参考，不计入识别结果。</td></tr></table>
+<h3>放映时只保留小窗</h3>
+<p>桌面 Chrome 或 Edge 点右上角「监测浮窗」，将其拖到不遮挡内容的位置，再点一下 PPT 让放映窗口获得焦点。主网页和服务保持运行。普通弹窗可能被全屏应用遮住，正式演示前请试一次。点「关闭浮窗」退出。</p>
+<footer><span>下拉实时页可查看初始化记录和当前原始帧</span><span>03　/　08</span></footer></section>
+<section id="board">
+<header><b>GESTURE SCOPE</b><span>03　/　接入实物</span></header>
+<h2>烧录纯观测固件，接收第一帧</h2>
+<p class="lead">先断开 USB，再按本项目板卡丝印核对接线。表格适用于项目采用的 3.3 V 模块，其他载板先核对供电和逻辑电平规格。</p>
+<table class="tight"><tr><th>Nano ESP32</th><th>MGC3130 模块</th><th>作用</th></tr>
+<tr><td>A4 / A5</td><td>SDA / SCL</td><td>I²C 数据和时钟，地址 0x42</td></tr>
+<tr><td>D2</td><td>EIO0 / D / TS</td><td>通知主控读取新帧</td></tr>
+<tr><td>D4</td><td>MCLR</td><td>传感器复位</td></tr>
+<tr><td>3V3 / GND</td><td>VCC / GND</td><td>3.3 V 供电和共地</td></tr></table>
+<h3>1　准备同一份源码</h3>
+<p>在「设备与固件」填入本次解压的 <code>firmware\GestureScopeTelemetry</code> 完整文件夹路径，点「链接并重算」。从草图编辑器选择 <code>Tuning.h</code>，检查 <code>#define GESTURE_SCOPE_HID 0</code>。点「生成 build_info.h」，记录当前构建标识。</p>
+<h3>2　通过 Arduino IDE 上传</h3>
+<ol><li>连上支持数据的 USB 线。在开发板管理器安装 Arduino ESP32 Boards，板卡选择 Arduino Nano ESP32。已编译验证的板卡包为 <code>2.0.18-arduino.5</code>，板卡标识为 <code>arduino:esp32:nano_nora</code>。</li>
+<li>使用 Arduino 引脚编号和 Normal mode (TinyUSB)。打开同一目录内的 <code>GestureScopeTelemetry.ino</code>，其余 .h 和 .cpp 文件都要保留。选择拔插板卡时出现的 COM 端口。</li>
+<li>结束网页串口会话，关闭 IDE 串口监视器和绘图器。先验证，再上传。上传会替换板上程序，预先保存旧版源码。上传后重新看一次 COM 号。</li></ol>
+<h3>3　回到网页验证</h3>
+<p>点「实时观测 → 真实串口」，刷新并选正确的 COM，点「连接」。串口使用 115200 8N1。手先离开，等待初始化，再从边缘移入。展开「初始化记录」，检查 I²C、复位、AirWheel、手势、触摸、输出六步和周期心跳。</p>
+<aside>成功标志是匹配帧增加、手移入后 XYZ 有效、划动能出现事件。「设备与固件」里还要核对板卡自报版本和 build_id。缺少早期握手时查看心跳摘要，必要时复位后重连。</aside>
+<footer><span>一个 COM 同时只由一个程序读取</span><span>04　/　08</span></footer></section>
+<section id="actions">
+<header><b>GESTURE SCOPE</b><span>04　/　动作速查</span></header>
+<h2>让手势控制 PPT 和鼠标</h2>
+<p class="lead">先按下表做纯观测测试。保持板卡朝向固定，依次检查同一方向的坐标趋势和动作预览。每次做完让手离开，再从侧面进入。</p>
+<table><tr><th style="width:22%">动作</th><th style="width:44%">怎么做</th><th>键鼠模式的默认行为</th></tr>
+<tr><td>右划 / 左划</td><td>沿水平轴穿过感应区，回手时离开板面</td><td>右 / 左方向键，下一步 / 上一步</td></tr>
+<tr><td>上划 / 下划</td><td>沿板面下→上或上→下直划，避免斜向</td><td>Home / End，首页 / 末页</td></tr>
+<tr><td>顺 / 逆时针圈</td><td>在板上方绕中心画一圈，不接触电极</td><td>向下 / 向上滚动 3 个刻度</td></tr>
+<tr><td>单击</td><td>轻点电极后抬起，等待 380 ms 确认</td><td>鼠标左键单击</td></tr>
+<tr><td>双击</td><td>同电极快速轻点两次，或触发芯片双击位</td><td>左键两击，相隔约 95 ms</td></tr>
+<tr><td>接近</td><td>移入感应区，有效定位持续约 100 ms</td><td>准备跟随，保持静默以防误点</td></tr>
+<tr><td>悬停与移动</td><td>保持稳定约 950 ms，再缓慢平移手掌</td><td>移动指针。离场约 350 ms 后退出</td></tr>
+<tr><td>多电极水平划动</td><td>实验选项 multi 开启后，多个电极同时接触且有清晰水平轨迹</td><td>右划 PgDn，左划 PgUp</td></tr></table>
+<p>接近和悬停由固件根据连续 XYZ 推断。普通接触只记录，轻击需要 Tap 位。多电极模式默认关闭。芯片提供一组手部位置和五个电极触摸状态，同一只手也可能覆盖多个电极，无法据此可靠区分两指和三指。<a href="https://ww1.microchip.com/downloads/en/DeviceDoc/40001718E.pdf#page=44">查看芯片接口手册第 44–46 页</a>。</p>
+<h3>开启键鼠输出前做一次演练</h3>
+<p>将 <code>Tuning.h</code> 中的 <code>GESTURE_SCOPE_HID</code> 改成 <b>1</b>，按第 6 页保存、生成构建头并重新上传。仅测试翻页时还可设 <code>pointer = false</code>，避免悬停切入跟随。先在空白测试窗口检查鼠标，再用三页无动画 PPT 测试。跟随期间划动翻页和画圈暂停。</p>
+<aside class="warn"><b>紧急停止</b>　出现意外按键或点击，立即拔下 USB。关闭网页、结束会话都不能关闭板上的 HID。需要停用时将开关改回 0，重新上传纯观测固件。</aside>
+<footer><span>有动画的 PPT 可能先执行下一段动画，实际结果请目视记录</span><span>05　/　08</span></footer></section>
+<section id="edit">
+<header><b>GESTURE SCOPE</b><span>05　/　源码与调参</span></header>
+<h2>每次只改一个参数</h2>
+<p class="lead">先记录原始值、构建编号、手距和错误类型。在「设备与固件」的草图编辑器选择 Tuning.h，按现象决定先试哪一项。</p>
+<img src="tuning.png" alt="网页编辑器打开调参文件 Tuning.h"><small>图 3　编辑器与 Arduino IDE 读写同一磁盘文件。IDE 中未保存的内容不会同步。</small>
+<table class="tight"><tr><th style="width:28%">现象</th><th>参数与默认值</th><th>建议先试的方向</th></tr>
+<tr><td>一次动作翻两页</td><td><code>cooldownMs = 320</code></td><td>试 420 ms，也检查回手轨迹</td></tr>
+<tr><td>双击常拆成两次</td><td><code>doubleMs = 380</code></td><td>试 450 ms，单击等待也会变长</td></tr>
+<tr><td>难进入跟随</td><td><code>holdRadius = 2100</code></td><td>先看抖动，再试 2500 个计数</td></tr>
+<tr><td>静止时光标仍抖</td><td><code>deadZone = 135</code></td><td>试 180，小幅移动会较迟生效</td></tr>
+<tr><td>光标移动太快</td><td><code>countsPerPixel = 72</code></td><td>试 96，每次移动量更小</td></tr>
+<tr><td>手未停稳就跟随</td><td><code>holdMs = 950</code></td><td>试 1200 ms，重新测试翻页</td></tr></table>
+<h3>保存后，让新参数真正生效</h3>
+<ol><li>网页点「保存到磁盘」或按 Ctrl + S。若提示冲突，先复制草稿，重新载入磁盘版后手动合并。默认备份位于 <code>%LOCALAPPDATA%\GestureScope\source_backups</code>。</li>
+<li>点「生成 build_info.h」。在 IDE 重新载入已保存文件，结束网页串口连接，重新编译并上传。也可在网页配置 Arduino CLI 后点「仅编译」或「编译并上传」。</li>
+<li>重新连接，对照新 boot_id 与预期 build_id。按原条件复测，若错识或空闲误触变多，恢复原值再上传。表内试值供对照，实物尚需校准。</li></ol>
+<footer><span>改变主控阈值无法直接改变芯片内部分类器的灵敏度</span><span>06　/　08</span></footer></section>
+<section id="trial">
+<header><b>GESTURE SCOPE</b><span>06　/　实验与统计</span></header>
+<h2>把漏检、错识和执行失败分开</h2>
+<p class="lead">建议两人配合。一人做动作，另一人开关试验窗口、观察电脑并记录条件。开始试验只标注时间范围，串口或模拟源需要事先启动。</p>
+<img src="trial.png" alt="实验记录页的期望动作和环境字段"><small>图 4　先选期望动作，再做手势。若没有接入真实键鼠，请保留「未验证」。</small>
+<h3>一轮测试怎么做</h3>
+<ol><li>先做 5 秒「空闲」对照，手和附近物体保持离开。接着选择「左→右划动」，填写材料、厚度、操作手、手距和区域。注明是哪一版参数。</li>
+<li>点「开始试验窗口」，只做一个预定动作。手离开并等约 0.6 秒，让单击确认、回位和冷却结束，再点「结束本次试验」。漏检也要结束并保留这一条。</li>
+<li>在账本里补充实际电脑结果。操作失误可作废，备注写明原因。每个动作建议先做 10 次，另做空闲组，再只改变一项条件复测。调参后用新一轮数据评价。</li></ol>
+<table class="tight"><tr><th>指标</th><th>算法</th><th>示例，假设做了 10 次动作</th></tr>
+<tr><td>手势检出率</td><td>可分类的次数 ÷ 尝试次数</td><td>8 / 10 = 80%，两次无结果或拒识</td></tr>
+<tr><td>检出后分类正确率</td><td>唯一正确次数 ÷ 检出次数</td><td>7 / 8 = 87.5%，有一次错识或重复</td></tr>
+<tr><td>整次成功率</td><td>唯一正确次数 ÷ 尝试次数</td><td>7 / 10 = 70%，只评价识别层</td></tr></table>
+<p>三项均排除空闲、进行中和已作废试验。普通接触和接近只在指定测它们或空闲时计入。正确要求只有一次匹配且无额外异类有效事件。空闲误触单列。分母为零时显示横线。</p>
+<aside>例如右划被冷却拦截，原始方向仍可能判对。需要另看动作决策和人工填写的 HID 结果，才能判断电脑是否真的翻页。上表数字仅为算例。</aside>
+<footer><span>离线回放支持变速、拖动播放头和按事件跳转</span><span>07　/　08</span></footer></section>
+<section id="debug">
+<header><b>GESTURE SCOPE</b><span>07　/　排障与交接</span></header>
+<h2>发现异常，先保留证据</h2>
+<p class="lead">先记录会话、时间、动作和现象，尽量保留发生前后的数据。按表格从上到下查，找到最早出现异常的环节。</p>
+<table><tr><th style="width:25%">看到的现象</th><th style="width:32%">先看哪里</th><th>下一步复测</th></tr>
+<tr><td>找不到 COM 或占用</td><td>系统端口、数据线、IDE 监视器</td><td>关闭其他串口程序，拔插后刷新，确认实际新增的端口。</td></tr>
+<tr><td>端口打开却无数据</td><td>链路、心跳、固件版本</td><td>确认上传的是 MGC1 草图，检查 115200 和 USB 模式。纯文本日志无法提供完整帧。</td></tr>
+<tr><td>初始化失败或无样本</td><td>I²C 扫描、配置步骤、短读、未匹配计数</td><td>断电核对第 4 页接线。若 0x42 可见但无样本，再查 D2、D4 和帧掩码。</td></tr>
+<tr><td>有手势却没坐标</td><td>事件前的有效点与红区</td><td>慢一点穿过中心，观察是否离场后才出事件。无效 XYZ 保留为空。</td></tr>
+<tr><td>有坐标却没手势</td><td>手势开启、拒识码 1、削顶、紫色候选</td><td>固定方向，单独改变手距。只有候选时先检查芯片事件和触摸位。</td></tr>
+<tr><td>有事件却没动作</td><td>动作预览、冷却、冲突、指针跟随、窗口焦点</td><td>确认 HID 开关和板卡构建。离场后再试一次，检查实际目标窗口。</td></tr></table>
+<h3>不用模型也能交实验记录</h3>
+<p>先结束会话。在「诊断与助手」选择目标会话，读规则提示，点「导出报告」和「导出日志」获得 Markdown 文件。在「离线回放」导出原始 JSONL.gz 和摘要 CSV。长实验结束后再导出完整记录，避免只看到最近一段。</p>
+<h3>需要助手分析时</h3>
+<p>在助手设置里填兼容服务地址、模型和必要的密钥。核对发送范围，同意后再提交。可直接问「比较右划成功和漏检各一次，列出时间、定位有效性、芯片手势码和拦截原因。给我一个只改一个变量的复测方案。」</p>
+<aside>交接时附上版本、构建编号、接线朝向、参数变化、试验数量、报告和原始记录。分享前检查备注、串口文本和设备标识。不要把密钥放进问题、截图或日志。</aside>
+<footer><span>工程学导论　·　MGC3130 手势传感器项目</span><span>08　/　08</span></footer></section>
+</html>

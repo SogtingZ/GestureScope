@@ -1,0 +1,548 @@
+/*
+ * Gesture Scope telemetry and gesture firmware for Arduino Nano ESP32.
+ *
+ * USB HID is disabled by default. See Tuning.h for optional outputs.
+ * It reads MGC3130 frames, reports raw validity/gesture/touch data over Serial,
+ * and monitors the same decision logic in preview and HID modes.
+ *
+ * Wiring, as in this project:
+ *   A4 SDA, A5 SCL, D2 EIO0/D, D4 MCLR, 3.3V, GND; sensor I2C address 0x42.
+ * Serial: 115200 8N1, protocol mgc.telemetry/1.
+ */
+#include <Arduino.h>
+#include <Wire.h>
+
+#if defined(ESP32)
+#include <esp_system.h>
+#endif
+
+#include "GestureScopeRuntime.h"
+#include "build_info.h"
+#include "Control.h"
+#include "GestureEngine.h"
+#include "TelemetryMGC3130.h"
+
+#ifndef GESTURE_SCOPE_FIRMWARE_VERSION
+#define GESTURE_SCOPE_FIRMWARE_VERSION "0.3.0"
+#endif
+#ifndef GESTURE_SCOPE_BUILD_ID
+#define GESTURE_SCOPE_BUILD_ID "0000000000000000"
+#endif
+
+#ifndef EIO0_PIN
+#define EIO0_PIN D2
+#endif
+#ifndef MCLR_PIN
+#define MCLR_PIN D4
+#endif
+
+static const uint8_t SAMPLE_RATE_HZ = 20;
+static const uint32_t SAMPLE_PERIOD_MS = 1000UL / SAMPLE_RATE_HZ;
+static GestureEngine engine;
+static String pendingFrame;
+static uint32_t pendingAt = 0;
+static const uint8_t MAX_INIT_ATTEMPTS = 10;
+
+TelemetryMGC3130 sensor(EIO0_PIN, MCLR_PIN);
+
+String bootId;
+bool sensorReady = false;
+const char *lastInitStep = "boot";
+const char *lastInitStatus = "start";
+String initOk;
+bool lastProgress = false;
+bool lastValid = false;
+const char *firmwarePhase = "booting";
+
+uint64_t totalMicros = 0;
+uint32_t previousMicros = 0;
+uint32_t sampleSeq = 0;
+uint32_t eventSeq = 0;
+uint32_t loopSamples = 0;
+uint32_t lastSampleMs = 0;
+uint32_t lastHeartbeatMs = 0;
+uint32_t lastStatsMs = 0;
+uint32_t loopDurationsUs[64];
+uint8_t loopDurationCount = 0;
+uint8_t loopDurationCursor = 0;
+
+static uint64_t monotonicMicros() {
+  uint32_t now = micros();
+  totalMicros += (uint32_t)(now - previousMicros);
+  previousMicros = now;
+  return totalMicros;
+}
+
+static String hex32(uint32_t value) {
+  char buffer[9];
+  snprintf(buffer, sizeof(buffer), "%08lx", (unsigned long)value);
+  return String(buffer);
+}
+
+static String makeBootId() {
+#if defined(ESP32)
+  uint64_t value = ((uint64_t)esp_random() << 32) | (uint64_t)esp_random();
+#else
+  uint64_t value = ((uint64_t)random() << 32) | (uint32_t)random();
+#endif
+  return hex32((uint32_t)(value >> 32)) + hex32((uint32_t)value);
+}
+
+static String jsonEscape(const String &input) {
+  String out;
+  out.reserve(input.length() + 8);
+  for (size_t i = 0; i < input.length(); ++i) {
+    char c = input[i];
+    if (c == '"' || c == '\\') {
+      out += '\\';
+      out += c;
+    } else if (c == '\n') {
+      out += "\\n";
+    } else if ((uint8_t)c >= 0x20) {
+      out += c;
+    }
+  }
+  return out;
+}
+
+static uint16_t crc16Update(uint16_t crc, uint8_t value) {
+  crc ^= (uint16_t)value << 8;
+  for (uint8_t bit = 0; bit < 8; ++bit) {
+    crc = (crc & 0x8000) ? (uint16_t)((crc << 1) ^ 0x1021) : (uint16_t)(crc << 1);
+  }
+  return crc;
+}
+
+static uint16_t crc16Text(const String &body) {
+  uint16_t crc = 0xFFFF;
+  for (size_t i = 0; i < body.length(); ++i) crc = crc16Update(crc, (uint8_t)body[i]);
+  return crc;
+}
+
+static void sendBody(const String &body) {
+  uint16_t crc = crc16Text(body);
+  Serial.print("@MGC1 ");
+  if (crc < 0x1000) Serial.print('0');
+  if (crc < 0x0100) Serial.print('0');
+  if (crc < 0x0010) Serial.print('0');
+  Serial.print(crc, HEX);
+  Serial.print(' ');
+  Serial.print(body);
+  Serial.print('\n');
+}
+
+static const char *boolText(bool value) { return value ? "true" : "false"; }
+
+static void sendHello() {
+  String body;
+  body.reserve(620);
+  body += "{\"v\":1,\"type\":\"hello\",\"protocol\":\"mgc.telemetry/1\"";
+  body += ",\"firmware_version\":\"";
+  body += GESTURE_SCOPE_FIRMWARE_VERSION;
+  body += "\",\"build_id\":\"";
+  body += GESTURE_SCOPE_BUILD_ID;
+  body += "\",\"board\":\"arduino_nano_esp32\",\"sketch\":\"GestureScopeTelemetry\"";
+  body += ",\"driver\":\"TelemetryMGC3130/1.1\"";
+  body += ",\"boot_id\":\"";
+  body += bootId;
+  body += "\",\"capabilities\":[\"sample\",\"event\",\"policy_mirror\",\"raw_frames\"]";
+  body += ",\"config\":{\"profile\":\"";
+  body += controlProfile();
+  body += "\",\"sample_rate_hz\":20";
+  body += ",\"airwheel_enabled\":false,\"gestures_enabled\":true,\"touch_enabled\":true";
+  body += ",\"cooldown_ms\":";
+  body += String((unsigned)Tune::cooldownMs);
+  body += ",\"wheel_step\":";
+  body += String(Tune::wheelStep);
+  body += ",\"hold_ms\":";
+  body += String((unsigned)Tune::holdMs);
+  body += ",\"double_ms\":";
+  body += String((unsigned)Tune::doubleMs);
+  body += ",\"multi\":";
+  body += boolText(Tune::multi);
+  body += ",\"fallback\":";
+  body += boolText(Tune::fallback);
+  body += ",\"mapping_version\":\"scope/3\"";
+  body += ",\"raw_driver\":\"TelemetryMGC3130/DFRobot raw enum v1\"}}";
+  sendBody(body);
+}
+
+static void sendInit(const char *step, const char *status, uint8_t attempt, int code, const String &message, uint32_t nowMs) {
+  String body;
+  lastInitStep = step;
+  lastInitStatus = status;
+  if (strcmp(status, "ok") == 0) {
+    if (initOk.length()) initOk += ',';
+    initOk += '"';
+    initOk += step;
+    initOk += '"';
+  }
+  nowMs = (uint32_t)(monotonicMicros() / 1000ULL);
+  body.reserve(280);
+  body += "{\"v\":1,\"type\":\"init\",\"boot_id\":\"";
+  body += bootId;
+  body += "\",\"t_ms\":";
+  body += String((unsigned long)nowMs);
+  body += ",\"seq\":";
+  body += String((unsigned long)eventSeq++);
+  body += ",\"step\":\"";
+  body += step;
+  body += "\",\"status\":\"";
+  body += status;
+  body += "\",\"attempt\":";
+  body += String(attempt);
+  if (code >= 0) {
+    body += ",\"return_code\":";
+    body += String(code);
+  } else {
+    body += ",\"return_code\":null";
+  }
+  body += ",\"message\":\"";
+  body += jsonEscape(message);
+  body += "\"}";
+  sendBody(body);
+}
+
+static void sendHeartbeat(uint32_t nowMs) {
+  String body;
+  body.reserve(240);
+  body += "{\"v\":1,\"type\":\"heartbeat\",\"boot_id\":\"";
+  body += bootId;
+  body += "\",\"seq\":";
+  body += String((unsigned long)sampleSeq);
+  body += ",\"t_ms\":";
+  body += String((unsigned long)nowMs);
+  body += ",\"build_id\":\"";
+  body += GESTURE_SCOPE_BUILD_ID;
+  body += "\",\"firmware_version\":\"";
+  body += GESTURE_SCOPE_FIRMWARE_VERSION;
+  body += "\",\"phase\":\"";
+  body += firmwarePhase;
+  body += "\",\"init_step\":\"";
+  body += lastInitStep;
+  body += "\",\"init_status\":\"";
+  body += lastInitStatus;
+  body += "\",\"control\":\"";
+  body += controlProfile();
+  body += "\",\"init_ok\":[";
+  body += initOk;
+  body += "]}";
+  sendBody(body);
+}
+
+static uint32_t loopPercentile95() {
+  if (loopDurationCount == 0) return 0;
+  uint32_t sorted[64];
+  for (uint8_t i = 0; i < loopDurationCount; ++i) sorted[i] = loopDurationsUs[i];
+  for (uint8_t i = 1; i < loopDurationCount; ++i) {
+    uint32_t key = sorted[i];
+    int j = (int)i - 1;
+    while (j >= 0 && sorted[j] > key) {
+      sorted[j + 1] = sorted[j];
+      --j;
+    }
+    sorted[j + 1] = key;
+  }
+  uint8_t index = (uint8_t)(((uint16_t)loopDurationCount * 95 + 99) / 100 - 1);
+  return sorted[index];
+}
+
+static void sendStats(uint32_t nowMs) {
+  const TelemetryMGC3130::Counters &c = sensor.counters();
+  const TelemetryMGC3130::FrameDiagnostics &d = sensor.diagnostics();
+  String body;
+  body.reserve(440);
+  body += "{\"v\":1,\"type\":\"stats\",\"boot_id\":\"";
+  body += bootId;
+  body += "\",\"seq\":";
+  body += String((unsigned long)sampleSeq);
+  body += ",\"t_ms\":";
+  body += String((unsigned long)nowMs);
+  body += ",\"tx_dropped\":0,\"sample_rate_hz\":20,\"loop_p95_us\":";
+  body += String((unsigned long)loopPercentile95());
+  body += ",\"polls\":";
+  body += String((unsigned long)c.polls);
+  body += ",\"transfer_not_ready\":";
+  body += String((unsigned long)c.transfer_not_ready);
+  body += ",\"i2c_read_failures\":";
+  body += String((unsigned long)c.i2c_read_failures);
+  body += ",\"short_reads\":";
+  body += String((unsigned long)c.short_reads);
+  body += ",\"frames_received\":";
+  body += String((unsigned long)c.frames_received);
+  body += ",\"matched_frames\":";
+  body += String((unsigned long)c.matched_frames);
+  body += ",\"unmatched_frames\":";
+  body += String((unsigned long)c.unmatched_frames);
+  body += ",\"config_writes\":";
+  body += String((unsigned long)c.config_writes);
+  body += ",\"config_errors\":";
+  body += String((unsigned long)c.config_errors);
+  body += ",\"last_read_count\":";
+  body += String((unsigned)d.count);
+  body += "}";
+  sendBody(body);
+}
+
+static void appendFrameFields(String &body, const TelemetryMGC3130::FrameDiagnostics &d, uint8_t rawGesture, uint32_t rawTouchMask, bool compact = false, bool finalTap = false) {
+  uint16_t x = sensor.getPositionX();
+  uint16_t y = sensor.getPositionY();
+  uint16_t z = sensor.getPositionZ();
+  bool valid = d.position_valid && sensor.havePositionInfo();
+  body += ",\"frame_seq\":";
+  body += String((unsigned)d.message_seq);
+  body += ",\"raw_hex\":\"";
+  body += sensor.rawHex();
+  body += "\",\"output_mask\":";
+  body += String((unsigned)d.output_mask);
+  body += ",\"system_info\":";
+  body += String((unsigned)d.system_info);
+  body += ",\"position_valid\":";
+  body += boolText(valid);
+  body += ",\"dsp_running\":";
+  body += boolText(d.dsp_running);
+  body += ",\"clipping\":";
+  body += boolText(d.clipping);
+  body += ",\"gesture_code\":";
+  body += String((unsigned)rawGesture);
+  if (!compact) {
+    body += ",\"gesture_raw\":";
+    body += String((unsigned)rawGesture);
+  }
+  body += ",\"gesture_word\":";
+  body += String((unsigned long)d.gesture_word);
+  body += ",\"touch_raw\":";
+  body += String((unsigned long)(rawTouchMask & 0x7FFFUL));
+  if (!compact) {
+    body += ",\"touch_word\":";
+    body += String((unsigned long)d.touch_word);
+  body += ",\"airwheel_raw\":";
+  body += String((unsigned)(d.airwheel_word & 0xFF));
+  body += ",\"airwheel_valid\":";
+  body += boolText(d.airwheel_valid);
+  }
+  body += ",\"xyz\":";
+  if (valid) {
+    body += "[";
+    body += String((unsigned)x);
+    body += ",";
+    body += String((unsigned)y);
+    body += ",";
+    body += String((unsigned)z);
+    body += "]";
+  } else {
+    body += "null";
+  }
+  body += ",\"pointer_active\":";
+  body += boolText(engine.following());
+  body += ",\"tap_pending\":";
+  body += boolText(!finalTap && engine.pendingClick());
+  if (engine.dx || engine.dy) {
+    body += ",\"mouse_delta\":[";
+    body += String(engine.dx);
+    body += ',';
+    body += String(engine.dy);
+    body += ']';
+  }
+  if (compact) return;
+  body += ",\"library_xyz\":[";
+  body += String((unsigned)x);
+  body += ",";
+  body += String((unsigned)y);
+  body += ",";
+  body += String((unsigned)z);
+  body += "],\"read_ok\":true";
+}
+
+static void sendSample(const TelemetryMGC3130::FrameDiagnostics &d, uint8_t rawGesture, uint32_t rawTouchMask, uint32_t nowMs) {
+  String body;
+  body.reserve(760);
+  body += "{\"v\":1,\"type\":\"sample\",\"boot_id\":\"";
+  body += bootId;
+  body += "\",\"seq\":";
+  body += String((unsigned long)sampleSeq);
+  body += ",\"t_ms\":";
+  body += String((unsigned long)nowMs);
+  appendFrameFields(body, d, rawGesture, rawTouchMask, true);
+  body += "}";
+  sendBody(body);
+}
+
+static void reportEvent(const String &fields, const Decision &result, uint32_t observed, uint32_t now) {
+  static const char *actions[]={"none","next_page","prev_page","first_page","last_page",
+    "scroll_down","scroll_up","left_click","double_click","arm_pointer","track_pointer","page_down","page_up"};
+  dispatchControl(result.action,now);
+  String body;
+  body.reserve(940);
+  body += "{\"v\":1,\"type\":\"event\",\"boot_id\":\"";
+  body += bootId;
+  body += "\",\"seq\":";
+  body += String((unsigned long)eventSeq++);
+  body += ",\"t_ms\":";
+  body += String((unsigned long)observed);
+  body += ",\"decided_ms\":";
+  body += String((unsigned long)now);
+  body += fields;
+  body += ",\"gesture_id\":\"";
+  body += result.id;
+  body += "\",\"policy\":{\"decision\":\"";
+  body += result.decision;
+  body += "\",\"reason\":\"";
+  body += result.reason;
+  body += "\",\"action_code\":";
+  body += String((unsigned)result.action);
+  body += ",\"action_id\":\"";
+  body += actions[result.action];
+  body += "\",\"mirror_only\":";
+  body += boolText(!controlEnabled());
+  body += "}}";
+  sendBody(body);
+}
+
+static bool scanForSensor() {
+  for (uint8_t address = 1; address < 127; ++address) {
+    Wire.beginTransmission(address);
+    if (Wire.endTransmission() == 0 && address == 0x42) return true;
+  }
+  return false;
+}
+
+static int configureWithRetry(const char *step, int8_t (*operation)(), uint32_t nowMs) {
+  sendInit(step, "start", 0, -1, "开始配置", nowMs);
+  int result = -1;
+  for (uint8_t attempt = 1; attempt <= MAX_INIT_ATTEMPTS; ++attempt) {
+    result = operation();
+    if (result == 0) {
+      sendInit(step, "ok", attempt, result, "配置返回 0", nowMs);
+      return 0;
+    }
+    sendInit(step, "retrying", attempt, result, "配置返回值非 0，退避后重试", nowMs);
+    delay(100);
+  }
+  sendInit(step, "failed", MAX_INIT_ATTEMPTS, result, "达到最大重试次数", nowMs);
+  return -1;
+}
+
+static int8_t noOperationGestureEnable() { return sensor.enableGestures(); }
+static int8_t noOperationTouchEnable() { return sensor.enableTouchDetection(); }
+static int8_t noOperationAirwheelDisable() { return sensor.disableAirWheel(); }
+
+void gestureScopeSetup() {
+  previousMicros = micros();
+  totalMicros = 0;
+  Serial.begin(115200);
+  beginControl();
+  delay(200);
+  bootId = makeBootId();
+  firmwarePhase = "initializing";
+  uint32_t nowMs = (uint32_t)(monotonicMicros() / 1000ULL);
+  sendHello();
+  sendHeartbeat(nowMs);
+
+  sendInit("i2c_scan", "start", 1, -1, "扫描 I2C 地址 0x42", nowMs);
+  Wire.begin();
+  bool found = false;
+  for (int n = 0; n < 3 && !found; ++n) { found = scanForSensor(); if (!found) delay(250); }
+  if (!found) {
+    sendInit("i2c_scan", "failed", 1, -1, "未找到 MGC3130 0x42；核对供电、共地与 SDA/SCL", nowMs);
+    firmwarePhase = "init_failed";
+    return;
+  }
+  sendInit("i2c_scan", "ok", 1, 0, "找到 0x42", nowMs);
+
+  sendInit("sensor_reset_begin", "start", 1, -1, "复位并执行基线 begin 配置", nowMs);
+  bool beginOk = sensor.begin();
+  if (!beginOk) {
+    sendInit("sensor_reset_begin", "retrying", 2, -1, "基线配置未确认，重新复位", nowMs);
+    beginOk = sensor.begin();
+  }
+  if (!beginOk) {
+    sendInit("sensor_reset_begin", "failed", 1, -1, "begin 返回 false；保持不发射 HID", nowMs);
+    firmwarePhase = "init_failed";
+    return;
+  }
+  sendInit("sensor_reset_begin", "ok", 1, 0, "reset 与基线配置完成", nowMs);
+
+  if (configureWithRetry("airwheel_off", noOperationAirwheelDisable, nowMs) != 0) {
+    firmwarePhase = "init_failed";
+    return;
+  }
+  if (configureWithRetry("gestures_on", noOperationGestureEnable, nowMs) != 0) {
+    firmwarePhase = "init_failed";
+    return;
+  }
+  if (configureWithRetry("touch_on", noOperationTouchEnable, nowMs) != 0) {
+    firmwarePhase = "init_failed";
+    return;
+  }
+  sendInit("data_output_lock", "ok", 1, 0, "begin 已启用并锁定数据输出", nowMs);
+  sensorReady = true;
+  firmwarePhase = "waiting_for_data";
+  lastHeartbeatMs = nowMs;
+  lastStatsMs = nowMs;
+  lastSampleMs = nowMs - SAMPLE_PERIOD_MS;
+}
+
+void gestureScopeLoop() {
+  uint32_t loopStartUs = micros();
+  uint64_t microsNow = monotonicMicros();
+  uint32_t nowMs = (uint32_t)(microsNow / 1000ULL);
+
+  if (!sensorReady) {
+    if ((uint32_t)(nowMs - lastHeartbeatMs) >= 1000UL) {
+      lastHeartbeatMs = nowMs;
+      sendHeartbeat(nowMs);
+    }
+    delay(5);
+    return;
+  }
+
+  updateControl(nowMs);
+  Decision delayed=engine.tick(nowMs);
+  if(delayed.id) reportEvent(pendingFrame,delayed,pendingAt,nowMs);
+  sensor.sensorDataRecv();
+  const TelemetryMGC3130::FrameDiagnostics &d = sensor.diagnostics();
+  if (d.read_ok && d.frame_matched) {
+    uint8_t rawGesture = sensor.getGestureInfo();
+    uint16_t touch = (uint16_t)(d.touch_word & 0x7FFFUL);
+    firmwarePhase = d.dsp_running ? "running" : "degraded_dsp_not_running";
+    const bool progress = (d.gesture_word & 0x80000000UL) != 0;
+    Observation f={nowMs,rawGesture,touch,d.position_valid,d.dsp_running,d.clipping,progress,
+                   sensor.getPositionX(),sensor.getPositionY(),sensor.getPositionZ()};
+    Decision result=engine.observe(f);
+    moveControl(engine.dx, engine.dy);
+    if(result.id || result.pending){
+      String fields;
+      fields.reserve(600);
+      appendFrameFields(fields,d,rawGesture,touch,false,result.pending);
+      if(result.pending){
+        pendingFrame=fields;
+        pendingAt=nowMs;
+      } else reportEvent(fields,result,nowMs,nowMs);
+    }
+    if ((uint32_t)(nowMs - lastSampleMs) >= SAMPLE_PERIOD_MS || progress != lastProgress || d.position_valid != lastValid) {
+      lastSampleMs = nowMs;
+      sendSample(d, rawGesture, touch, nowMs);
+      ++sampleSeq;
+    }
+    lastProgress = progress;
+    lastValid = d.position_valid;
+
+  }
+
+  if ((uint32_t)(nowMs - lastHeartbeatMs) >= 1000UL) {
+    lastHeartbeatMs = nowMs;
+    sendHeartbeat(nowMs);
+  }
+  if ((uint32_t)(nowMs - lastStatsMs) >= 1000UL) {
+    lastStatsMs = nowMs;
+    sendStats(nowMs);
+  }
+
+  if (!d.transfer_ready) delay(1);
+  uint32_t elapsedUs = (uint32_t)(micros() - loopStartUs);
+  loopDurationsUs[loopDurationCursor] = elapsedUs;
+  loopDurationCursor = (uint8_t)((loopDurationCursor + 1) % 64);
+  if (loopDurationCount < 64) ++loopDurationCount;
+}
+

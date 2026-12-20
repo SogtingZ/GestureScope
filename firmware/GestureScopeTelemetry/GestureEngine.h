@@ -1,0 +1,191 @@
+#pragma once
+#include "Tuning.h"
+
+// Independent of Arduino so that recorded or synthetic samples can drive the same logic.
+struct Observation {
+  uint32_t now;
+  uint8_t raw;
+  uint16_t touch;
+  bool valid, running, clipped, progress;
+  int x, y, z;
+};
+
+struct Decision {
+  const char *id;            // semantic result, independent of the chip's raw code
+  const char *decision;
+  const char *reason;
+  uint8_t action;
+  bool pending;
+  Decision(const char *g=nullptr, const char *d="", const char *r="", uint8_t a=0, bool p=false)
+    : id(g), decision(d), reason(r), action(a), pending(p) {}
+};
+
+class GestureEngine {
+  uint8_t lastRaw=0, waitingPad=0, pendingSwipe=0;
+  uint16_t lastTouch=0;
+  uint32_t lastAction=0, tapTime=0, lastPoint=0, firstPoint=0, holdStart=0, swipeStart=0;
+  uint32_t multiStart=0, lastTapResult=0, lastMotion=0;
+  bool acted=false, hadTap=false, tracking=false, arrived=false, held=false;
+  bool lost=false, overlap=false, multiDone=false, motionAllowed=false, holdReady=false;
+  int hx=0,hy=0,hz=0,sx=0,sy=0,px=0,py=0,mouseX=0,mouseY=0;
+  int path=0;
+  unsigned count=0;
+  static int mag(int n) { return n<0?-n:n; }
+  static int bounded(int n) {
+    return n>Tune::maxStep?Tune::maxStep:n< -Tune::maxStep?-Tune::maxStep:n;
+  }
+  static const char* direction(uint8_t raw) {
+    switch(raw){
+      case 2:return "flick_lr"; case 3:return "flick_rl"; case 4:return "flick_du";
+      case 5:return "flick_ud"; case 6:return "circle_cw"; case 7:return "circle_ccw";
+      default:return "garbage";
+    }
+  }
+  Decision allow(const char *id, uint8_t action, const char *reason, uint32_t now) {
+    if(acted && now-lastAction<Tune::cooldownMs)
+      return Decision(id,"cooldown_blocked","action_spacing");
+    acted=true; lastAction=now;
+    return Decision(id,"recognized",reason,action);
+  }
+  void anchor(const Observation &f){
+    hx=f.x;hy=f.y;hz=f.z;holdStart=f.now;holdReady=true;
+  }
+  void resetStroke(const Observation &f) {
+    sx=px=f.x;sy=py=f.y;swipeStart=f.now;path=0;count=1;
+  }
+  uint8_t stroke() const {
+    const int x=px-sx, y=py-sy;
+    const int ax=mag(x),ay=mag(y), major=ax>ay?ax:ay, minor=ax>ay?ay:ax;
+    const uint32_t span=lastPoint-swipeStart;
+    if(count<5 || span<110 || span>Tune::swipeMs || major<Tune::swipeTravel ||
+       major<3*minor || 100LL*major<76LL*path)return 0;
+    return ax>ay?(x>0?2:3):(y>0?4:5);
+  }
+  void leave(){
+    tracking=arrived=held=holdReady=overlap=multiDone=motionAllowed=false;
+    count=0;pendingSwipe=0;
+  }
+ public:
+  int dx=0,dy=0;
+  bool following() const { return held && Tune::pointer; }
+  bool pendingClick() const { return waitingPad!=0; }
+  // Called even when the chip sends no new frame. No delay() in the click timer.
+  Decision tick(uint32_t now) {
+    if(tracking && now-lastPoint>=Tune::leaveMs)leave();
+    if(waitingPad && now-tapTime>=Tune::doubleMs){
+      waitingPad=0;hadTap=true;lastTapResult=now;
+      return allow("tap",7,"tap_confirmed",now);
+    }
+    return Decision();
+  }
+  Decision observe(const Observation &f) {
+    dx=dy=0;
+    const uint32_t now=f.now;
+    const bool newGesture=f.raw && f.raw!=lastRaw;
+    const uint16_t edge=f.touch & ~lastTouch;
+    const uint8_t taps=(edge>>5)&31, doubles=(edge>>10)&31, contact=f.touch&31;
+    lastRaw=f.raw;lastTouch=f.touch;
+    const bool good=f.running && !(Tune::rejectClipping && f.clipped);
+    if(!good){
+      bool cancelled=waitingPad!=0;
+      waitingPad=0; leave();
+      if(cancelled || newGesture || edge)
+        return Decision("blocked","quality_blocked",!f.running?"dsp_off":"clipping");
+      return Decision();
+    }
+    if(tracking && now-lastPoint>=Tune::leaveMs)leave();
+    const bool gap=lost || !tracking || now-lastPoint>Tune::maxGapMs;
+    const bool multiple=contact && (contact & (contact-1));
+    if(!multiple || !f.valid || gap)overlap=false;
+    if(multiple && f.valid && !overlap){overlap=true;multiStart=now;}
+    const bool newEntry=f.valid && !tracking;
+    if(f.valid){
+      lost=false;
+      if(gap){
+        if(!arrived)firstPoint=now;
+        resetStroke(f);anchor(f);
+        mouseX=f.x;mouseY=f.y;
+        motionAllowed=!f.raw && !f.touch && !f.progress && !waitingPad;
+      } else {
+        if(now-swipeStart>Tune::swipeMs)resetStroke(f);
+        else {
+          path+=mag(f.x-px)+mag(f.y-py);
+          px=f.x;py=f.y;++count;
+        }
+      }
+      tracking=true;lastPoint=now;
+      if(newEntry)multiDone=false;
+      pendingSwipe=0;
+    } else {
+      lost=true;holdReady=false;
+      if(Tune::fallback && motionAllowed && !following() && !f.progress && !f.raw && !f.touch && !gap)
+        pendingSwipe=stroke();
+    }
+    if(f.raw || f.touch || waitingPad){
+      pendingSwipe=0;motionAllowed=false;
+    }
+    // During pointer tracking a moving hand can set bit 31. Keep the pointer responsive.
+    const bool busy=f.raw || f.touch || waitingPad || (f.progress && !following());
+    if(busy) {
+      holdReady=false;mouseX=f.x;mouseY=f.y;lastMotion=now;
+    }
+    // Chip Double Tap has priority over Tap and over contact level.
+    if(doubles || taps){
+      if(hadTap && now-lastTapResult<Tune::doubleMs && doubles && !waitingPad)
+        return Decision("blocked","same_state","late_double");
+      if(doubles || (waitingPad && (waitingPad&taps) && now-tapTime>=Tune::tapDebounceMs)){
+        waitingPad=0;hadTap=true;lastTapResult=now;
+        return allow("double_tap",8,doubles?"chip_double":"two_taps",now);
+      }
+      if(!waitingPad){
+        waitingPad=taps;tapTime=now;
+        return Decision(nullptr,"","",0,true);
+      }
+      return Decision();
+    }
+    const uint8_t geometric = tracking && now-lastPoint<=Tune::maxGapMs ? stroke() : 0;
+    if(Tune::multi && !multiDone && !following() && !waitingPad && overlap && now-multiStart>=Tune::multiMs &&
+       (geometric==2 || geometric==3) && (!f.raw || f.raw==geometric)){
+      multiDone=true;
+      return allow(geometric==2?"multi_lr":"multi_rl",geometric==2?11:12,"electrode_overlap",now);
+    }
+    if(newGesture){
+      const char *id=direction(f.raw);
+      if(f.raw==1)return Decision(id,"ignored_garbage","garbage_model");
+      if(f.raw<2 || f.raw>7)return Decision("unknown","unbound","unmapped_raw");
+      if(following())return Decision(id,"conflict","pointer_active");
+      if(waitingPad || contact || multiDone)return Decision(id,"conflict","touch_priority");
+      if(Tune::directionGuard && f.raw<=5 && geometric && geometric!=f.raw)
+        return Decision(id,"conflict","opposite_path");
+      return allow(id,f.raw-1,"chip",now);
+    }
+    if((edge&31) && !waitingPad)return Decision("touch","contact","no_click_on_contact");
+    if(!f.valid){
+      if(pendingSwipe && now-lastPoint>=Tune::fallbackWaitMs && !f.progress){
+        uint8_t raw=pendingSwipe;pendingSwipe=0;motionAllowed=false;
+        return allow(direction(raw),raw-1,"path_fallback",now);
+      }
+      return Decision();
+    }
+    if(busy)return Decision();
+    if(!holdReady || mag(f.x-hx)>Tune::holdRadius || mag(f.y-hy)>Tune::holdRadius || mag(f.z-hz)>Tune::holdRadius)
+      anchor(f);
+    if(!arrived && now-firstPoint>=Tune::arriveMs){
+      arrived=true;
+      return Decision("approach","state","position_dwell",9);
+    }
+    if(arrived && !held && now-holdStart>=Tune::holdMs){
+      held=true;mouseX=f.x;mouseY=f.y;lastMotion=now;
+      return Decision("hover","state","stable_xyz",Tune::pointer?10:0);
+    }
+    if(following() && !gap && now-lastMotion>=16){
+      int x=f.x-mouseX,y=f.y-mouseY;
+      dx=mag(x)>Tune::deadZone?bounded(x/Tune::countsPerPixel):0;
+      dy=mag(y)>Tune::deadZone?bounded(-y/Tune::countsPerPixel):0;
+      if(dx)mouseX=f.x;
+      if(dy)mouseY=f.y;
+      lastMotion=now;
+    }
+    return Decision();
+  }
+};

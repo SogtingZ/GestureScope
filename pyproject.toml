@@ -1,0 +1,42 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gesture-scope"
+version = "0.3.0"
+description = "Local observability workbench for MGC3130 gesture telemetry on Arduino Nano ESP32"
+requires-python = ">=3.10"
+dependencies = [
+  "fastapi==0.115.6",
+  "uvicorn==0.34.0",
+  "pyserial==3.5",
+  "httpx==0.28.1",
+  "websockets==14.1",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest==8.3.4",
+  "pytest-asyncio==0.25.2",
+]
+
+[project.scripts]
+gesture-scope = "gesture_scope.__main__:main"
+
+[tool.setuptools]
+package-dir = {"" = "backend"}
+
+[tool.setuptools.packages.find]
+where = ["backend"]
+include = ["gesture_scope*"]
+
+[tool.setuptools.package-data]
+gesture_scope = ["static/**/*"]
+
+[tool.pytest.ini_options]
+testpaths = ["backend/tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+addopts = "-q"
+

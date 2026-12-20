@@ -1,0 +1,35 @@
+#pragma once
+#include <stdint.h>
+
+// 0 只观测，1 允许真正的 USB 键鼠输出。修改后须重新生成构建头并烧录。
+#ifndef GESTURE_SCOPE_HID
+#define GESTURE_SCOPE_HID 0
+#endif
+namespace Tune {
+constexpr uint32_t cooldownMs = 320;       // 翻页、画圈等动作之间的最短间隔
+constexpr uint32_t doubleMs = 380;         // 等待第二次 Tap，同电极优先
+constexpr uint32_t tapDebounceMs = 65;     // 短于此值的抖动不算第二击
+constexpr uint32_t clickSpacingMs = 95;    // USB 双击的两次按键间隔
+constexpr uint32_t arriveMs = 100;         // 连续有效位置多久算进入感应区
+constexpr uint32_t leaveMs = 350;          // 无有效定位，退出鼠标跟随
+constexpr uint32_t maxGapMs = 150;         // 超过后禁止跨断流累积位移
+constexpr uint32_t holdMs = 950;           // 稳定悬停进入指针模式
+constexpr int holdRadius = 2100;           // 悬停容差，XYZ 未标定计数
+constexpr int deadZone = 135;              // 鼠标抖动死区
+constexpr int countsPerPixel = 72;         // 增大时鼠标变慢
+constexpr int maxStep = 20;                // 单次鼠标最大位移
+constexpr int wheelStep = 3;               // 每次画圈的滚轮步数
+constexpr bool pointer = true;             // 只测 PPT 可设 false，悬停只记录
+constexpr bool rejectClipping = true;      // 信号削顶时禁止键鼠输出
+constexpr bool directionGuard = true;      // 仅当轨迹强烈矛盾时拦截原生划动
+constexpr int swipeTravel = 13000;         // 轨迹辅助判断的最小主轴位移
+constexpr uint32_t swipeMs = 580;          // 最大划动用时
+constexpr bool multi = false;              // 实验：多电极水平划动，不能计数手指
+constexpr uint32_t multiMs = 50;           // 同时触发多个电极的最短时间
+constexpr bool fallback = false;           // 实验：未收到芯片结果且已离场才尝试轨迹补判
+constexpr uint32_t fallbackWaitMs = 230;   // 等待芯片迟到的结果
+static_assert(!fallback || (fallbackWaitMs > maxGapMs && fallbackWaitMs < leaveMs), "Check fallback window");
+static_assert(doubleMs > tapDebounceMs && holdMs > arriveMs && maxGapMs < leaveMs, "Check timing");
+static_assert(deadZone >= 0 && countsPerPixel > 0 && maxStep > 0 && maxStep < 128, "Check pointer");
+static_assert(wheelStep>0 && wheelStep<128 && cooldownMs > clickSpacingMs && cooldownMs>60, "Check HID timing");
+}

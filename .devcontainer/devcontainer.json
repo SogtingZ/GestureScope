@@ -1,0 +1,9 @@
+{
+  "name": "Gesture Scope",
+  "image": "mcr.microsoft.com/devcontainers/python:1-3.12-bookworm",
+  "features": {"ghcr.io/devcontainers/features/node:1": {"version":"22"}},
+  "forwardPorts": [8765],
+  "portsAttributes": {"8765": {"label":"Gesture Scope","onAutoForward":"openBrowser"}},
+  "postCreateCommand": "python -m pip install -r requirements-dev.txt && npm ci --prefix frontend",
+  "postStartCommand": "bash tools/start_cloud.sh"
+}

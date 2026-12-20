@@ -1,0 +1,42 @@
+import type { RecordEnvelope as Row, ScopeState } from '../types'
+import { EXPECTED_NAMES, semanticsOf } from './format'
+
+export function eventTitle(row: Row) {
+  const id=row.frame?.gesture_id
+  if(id && EXPECTED_NAMES[id])return EXPECTED_NAMES[id]
+  const sem = semanticsOf(row)
+  const labels = sem.touch?.active.map(t => ({ touch: '触摸', tap: '轻触', double_tap: '双击' }[t.family] || t.family) + '·' + t.electrode) ?? []
+  if (sem.raw_gesture?.raw) labels.unshift(sem.raw_gesture.label)
+  return labels.join(' / ') || '事件'
+}
+
+export function progress(row?: Row) {
+  return !!((row?.frame?.gesture_word ?? 0) & 0x80000000)
+}
+
+export function timeline(samples: Row[], events: Row[]) {
+  // Keep both sources visible but count one physical reading only once.
+  const rows = [...samples.slice(-500), ...events.slice(-400)].sort((a,b) => (a.host_ms ?? 0) - (b.host_ms ?? 0))
+  const points = new Map<string, Row>()
+  for (const r of rows) {
+    const f = r.frame!
+    const id = [f.boot_id, f.t_ms ?? r.host_ms, f.frame_seq, f.position_valid, f.xyz].join('/')
+    const prior=points.get(id)
+    const latency = Math.max(0,(f.decided_ms ?? 0) - (f.t_ms ?? 0))
+    // Position delayed tap markers at capture time, without changing the ledger.
+    if (!prior) points.set(id, latency ? {...r,host_ms:Math.max(0,(r.host_ms??0)-latency)} : r)
+    else points.set(id,{...(r.kind==='event'?r:prior),host_ms:prior.host_ms,trajectory:prior.trajectory ?? r.trajectory})
+  }
+  return [...points.values()].sort((a,b)=>(a.host_ms??0)-(b.host_ms??0)).slice(-240)
+}
+
+export const labels: Record<string,string> = {
+  streaming:'遥测在线', no_samples:'等待采样', stalled:'遥测中断', port_unavailable:'端口不可用',
+  no_telemetry:'等待遥测', unrecognized_text:'非遥测文本', corrupt:'帧损坏', protocol_mismatch:'协议不符',
+  opening:'连接中', idle:'未连接', running:'运行中', waiting:'等待握手', initializing:'初始化中',
+  running_no_position:'运行中 · 无定位', degraded_dsp_not_running:'DSP 暂停', init_failed:'初始化失败',
+  waiting_for_data:'初始化完成 · 等待数据', open:'已打开', absent:'未发现', error:'异常', busy:'被占用',
+  i2c_scan:'I²C 扫描', sensor_reset_begin:'复位配置', airwheel_off:'关闭转轮', gestures_on:'开启手势',
+  touch_on:'开启触摸', data_output_lock:'锁定输出', ok:'通过', failed:'失败', retrying:'重试', start:'进行中', skipped:'跳过',
+}
+export const live = (s:ScopeState) => s.link.status === 'streaming' && s.windows_port.status === 'open'
