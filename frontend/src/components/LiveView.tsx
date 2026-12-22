@@ -144,7 +144,7 @@ function GestureBadge({latest, event, state}:{latest:RecordEnvelope|null;event:R
   const Icon = icons[id??''] ?? AudioLines
   const f=latest?.frame
   const status=!live(state)?'等待连接':f?.tap_pending && (latest?.host_ms??0)>(event?.host_ms??0)?'等待第二击':progress(latest??undefined)?'正在识别':f?.pointer_active?'指针跟随中':'监听中'
-  const reason:Record<string,string>={missing_path:'轨迹不足，未执行',mode_filter:'当前模式已过滤',recovering:'等待信号恢复',chip:'芯片手势',chip_double:'芯片双击',two_taps:'同电极两次轻击',tap_confirmed:'单击窗口结束',demo:'模拟序列',opposite_path:'方向与轨迹冲突',touch_priority:'触摸优先',pointer_active:'跟随中，暂停翻页',clipping:'信号削顶',dsp_off:'DSP 未运行',path_fallback:'轨迹补判',electrode_overlap:'多电极重叠',action_spacing:'冷却期内',stable_xyz:'三轴稳定',position_dwell:'持续有效定位',no_click_on_contact:'仅接触',late_double:'迟到的双击',garbage_model:'芯片拒识'}
+  const reason:Record<string,string>={ppt_confirmed:'方向和轨迹一致',ppt_chip:'芯片方向 · 无有效轨迹',ppt_path:'独立轨迹翻页',ppt_path_recovery:'芯片拒识 · 轨迹补判',ppt_sd_recovery:'芯片拒识 · 电极补判',ppt_sd:'电极方向确认',electrode_confirmed:'电极方向确认',electrode_path:'电极独立候选',missing_path:'轨迹不足，未执行',mode_filter:'当前模式已过滤',recovering:'等待信号恢复',chip:'芯片手势',chip_double:'芯片双击',two_taps:'同电极两次轻击',tap_confirmed:'单击窗口结束',demo:'模拟序列',opposite_path:'方向与轨迹冲突',touch_priority:'触摸优先',pointer_active:'跟随中，暂停翻页',clipping:'信号削顶',dsp_off:'DSP 未运行',path_fallback:'轨迹补判',electrode_overlap:'多电极重叠',action_spacing:'冷却期内',stable_xyz:'三轴稳定',position_dwell:'持续有效定位',no_click_on_contact:'仅接触',late_double:'迟到的双击',garbage_model:'芯片拒识'}
   return <article className="panel result-panel">
     <div className="panel-heading"><h2>手势识别</h2><span className={'listen'+(live(state)?' on':'')}>{status}</span></div>
     <div className="result-core" key={event?.host_ms??0}>
@@ -277,6 +277,16 @@ export default function LiveView({ state, samples, events, findings, scenarios, 
   const guesses=chipEvents.filter(e=>e.frame?.policy?.decision==='path_candidate').length
   const problem=failed || (recent.length>0 && !valid) || !!recent.at(-1)?.frame?.clipping
   const xyz=latest?.frame?.position_valid ? latest.frame.xyz : null
+  const filtered=latest?.frame?.filtered_xyz
+  const railCount=recent.filter(r=>r.frame?.position_valid&&r.frame.clipping&&r.frame.xyz?.some(x=>x===0||x===65535)).length
+  const sdRows=recent.filter(r=>Array.isArray(r.frame?.sd) && r.frame.sd.length===5)
+  const cicRows=recent.filter(r=>Array.isArray(r.frame?.cic) && r.frame.cic.length===5)
+  const signalRows=sdRows.length?sdRows:cicRows
+  const fieldName=sdRows.length?'sd':'cic'
+  const signals=signalRows.at(-1)?.frame?.[fieldName] as number[]|undefined
+  const signalRange=Math.max(1,...signalRows.flatMap(r=>(r.frame?.[fieldName] as number[]).map(Math.abs)))
+  const modeLabel=state.firmware.config.position_only?'仅位置（手势关闭）':state.firmware.config.mode===1?'PPT 控制':state.firmware.config.mode===2?'鼠标控制':'联合观测'
+  const outputCount=events.filter(e=>e.frame?.policy?.mirror_only===false&&Number(e.frame?.policy?.action_code)>0).length
   const near=latestEvent && !latestEvent.frame?.position_valid ? data.slice().reverse().find(r=>{
     const ms=Number(latestEvent.frame?.t_ms)-Number(r.frame?.t_ms)
     return r.frame?.boot_id===latestEvent.frame?.boot_id && r.frame?.position_valid && r.frame.xyz && ms>=0 && ms<=250
@@ -316,6 +326,7 @@ export default function LiveView({ state, samples, events, findings, scenarios, 
         <div><strong>{failed?'初始化失败 · '+failed.step:recent.length?'定位检查 · 最近 '+recent.length+' 帧':'等待传感器数据'}</strong>
         <span>含 XYZ 字段 {field}　有效 {valid}　削顶 {clipped}　探测请求 / 失败 {String(state.stream.latest_stats.probes??'—')} / {String(state.stream.latest_stats.probe_errors??'—')}</span>
         {chipEvents.length>0 && <p>最近 {chipEvents.length} 条原始码 1–7　同帧 XYZ {paired}　芯片拒识 {garbage}（{(100*garbage/chipEvents.length).toFixed(1)}%）　轨迹补判候选 {guesses}</p>}
+        <p>板上模式 {modeLabel} · 本窗口 HID 动作请求 {outputCount} · 削顶且坐标到边界 {railCount} / {recent.length}</p>
         {stats.clipped_frames!=null && <p>本次开机累计　匹配 {String(stats.matched_frames)} 帧　有效定位 {String(stats.valid_frames)} 帧　削顶 {String(stats.clipped_frames)} 帧</p>}
         {near && latestEvent && <p>上次事件无同帧定位 · 事件前 {Number(latestEvent.frame?.t_ms)-Number(near.frame?.t_ms)} ms 的实测 XYZ　{near.frame?.xyz?.join(' / ')}（历史点）</p>}
         {direction && problem && <p>最近划动或画圈原始码　{direction.frame?.gesture_code} · {semanticsOf(direction).raw_gesture?.label} · {fmtMs(direction.host_ms)}　{outputNote(direction)}</p>}
@@ -335,6 +346,7 @@ export default function LiveView({ state, samples, events, findings, scenarios, 
             </div>
           </div>
           {spatial ? <Field rows={data} active={live(state)}/> : <XYPlot samples={data}/>}
+          {latest?.frame?.filtered_xyz!==undefined && <p className="muted-small" style={{padding:'0 16px'}}>EMA 平滑坐标 {filtered?.join(' / ')??'—（无合格样本）'} · 主图保留芯片原始有效位置</p>}
           <div className="coordinates">
             {['X','Y','Z'].map((k,i)=><div key={k}><span>{k}</span><strong>{xyz?.[i]??'—'}</strong></div>)}
           </div>
@@ -347,6 +359,20 @@ export default function LiveView({ state, samples, events, findings, scenarios, 
         </article>
         <EventFeed events={events}/>
       </div>
+      {state.source!=='idle' && <article className="panel" style={{padding:'16px'}}>
+        <div className="panel-heading"><h2>五路电极信号</h2><small>{sdRows.length?'SD 信号变化':cicRows.length?'CIC 原始信号':'等待支持原始数据的固件'}</small></div>
+        <p className="muted-small">南 S · 西 W · 北 N · 东 E · 中 C。每路独立记录，曲线采用统一幅值刻度。仅用于分析，不等同于 XYZ。</p>
+        {cicRows.length>0 && <p>CIC 最新（S/W/N/E/C） {cicRows.at(-1)?.frame?.cic?.map(v=>v.toFixed(0)).join(' / ')} · 仅原始计数，非校准位置</p>}
+        <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(140px,1fr))',gap:12}}>
+          {['南 S','西 W','北 N','东 E','中 C'].map((name,i)=><div key={name} style={{padding:10,border:'1px solid var(--line)',borderRadius:10}}>
+            <strong>{name}</strong> <span style={{float:'right',color:'#59daca'}}>{signals?.[i]?.toFixed(1)??'—'}</span>
+            <svg viewBox="0 0 150 50" width="100%" aria-label={name+'采样曲线'}>
+              <line x1="0" y1="25" x2="150" y2="25" stroke="#58617b" strokeDasharray="3 3"/>
+              <polyline fill="none" stroke="#59daca" strokeWidth="1.8" points={signalRows.map((r,j)=>[j*150/Math.max(1,signalRows.length-1),25-23*(r.frame?.[fieldName] as number[])[i]/signalRange].join(',')).join(' ')}/>
+            </svg>
+          </div>)}
+        </div>
+      </article>}
       {state.source!=='idle' && <Health state={state}/>}
       <RawPanel latest={latest} latestEvent={latestEvent}/>
     </div>

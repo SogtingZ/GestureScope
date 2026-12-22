@@ -21,7 +21,7 @@ export function outputNote(row: Row) {
     mode_filter:'模式过滤',pointer_active:'指针跟随中',opposite_path:'轨迹方向冲突',touch_priority:'触摸优先',
     action_spacing:'冷却期',late_double:'迟到的双击'
   }
-  if(p.decision==='path_candidate')return '轨迹候选 · 未执行'
+  if(p.decision==='path_candidate')return p.reason==='electrode_path'?'电极候选 · 未执行':'轨迹候选 · 未执行'
   if(p.decision==='chip_only')return '仅芯片候选 · 轨迹不足'
   if(['conflict','quality_blocked','cooldown_blocked','same_state'].includes(p.decision))
     return reasons[p.reason] ? reasons[p.reason]+' · 未执行' : p.decision_label
@@ -30,7 +30,7 @@ export function outputNote(row: Row) {
 
 export function eventTitle(row: Row) {
   const id=eventId(row)
-  if(id && row.frame?.policy?.decision==='path_candidate')return '轨迹推测 · '+(EXPECTED_NAMES[id]??id)
+  if(id && row.frame?.policy?.decision==='path_candidate')return (row.frame?.policy?.reason==='electrode_path'?'电极推测 · ':'轨迹推测 · ')+(EXPECTED_NAMES[id]??id)
   if(id && EXPECTED_NAMES[id])return EXPECTED_NAMES[id]
   const sem = semanticsOf(row)
   const labels = sem.touch?.active.map(t => ({ touch: '触摸', tap: '轻触', double_tap: '双击' }[t.family] || t.family) + '·' + t.electrode) ?? []

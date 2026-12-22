@@ -212,3 +212,7 @@ MGC1 兼容旧记录。统计中的 probes 和 probe_errors 分别累计空闲�
 ## 0.3.3 联合采集
 
 hello.config 增加 approach_enabled 和 position_only，心跳补报 position_only。0xA0 的参数为 0x8006001E 去掉 bit31 后的 0x0006001E。采样可能因事件额外发送，关联同一传感器读数时用 boot_id、t_ms 和 frame_seq。纯观测允许分析削顶帧，HID 模式仍阻止输出。policy.decision 为 path_candidate 时 gesture_code 仍为 1，gesture_id 是轨迹方向，reason 为 garbage_path。这类候选不会产生动作，也不会计作成功。
+
+## 0.3.4
+
+0x91 可包含 CIC、SD，两字段各为五路 float32，顺序 S/W/N/E/C；固件以 JSON 数组 cic、sd 发送，缺失或不合法时为 null。filtered_xyz 是单独的 EMA 显示值，原始 xyz 和 position_valid 不被覆盖。心跳增加 afe_applied 列表，-1 表示未知/原值未读取。PPT 动作可依据芯片、XYZ 或 SD；reason 区分来源。原始 gesture_code 从芯片读取，拒识补判仍保留原始码。

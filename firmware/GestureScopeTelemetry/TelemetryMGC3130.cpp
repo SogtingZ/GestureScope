@@ -4,6 +4,8 @@
  * the upstream MIT-licensed implementation; extra raw fields are diagnostic.
  */
 #include "TelemetryMGC3130.h"
+#include "Tuning.h"
+#include <math.h>
 
 TelemetryMGC3130::TelemetryMGC3130(uint8_t DPin, uint8_t MCLRPin, TwoWire *pWire) {
   _deviceAddr = TELEMETRY_MGC3130_IIC_ADDR;
@@ -50,7 +52,7 @@ void TelemetryMGC3130::reset(void) {
 bool TelemetryMGC3130::begin(void) {
   _pWire->begin();
 #if defined(ESP32) || defined(ESP8266)
-  _pWire->setClock(100000);
+  _pWire->setClock(Tune::i2cClock);
 #endif
   tsInput();
   reset();
@@ -63,9 +65,42 @@ int8_t TelemetryMGC3130::calibrate() {
   return configureRuntime(cmd,sizeof(cmd));
 }
 
+int8_t TelemetryMGC3130::setSignalMatching(uint8_t electrode, uint8_t value) {
+  if(electrode>=5)return -1;
+  const uint8_t cmd[12]={uint8_t(0x50+electrode),0,0,0,value,0,0,0,0,0,0,0};
+  return configureRuntime(cmd,sizeof(cmd));
+}
+int TelemetryMGC3130::readSignalMatching(uint8_t electrode){
+  if(electrode>=5)return -1;
+  const uint8_t msg[12]={12,0,0,0x06,0xA2,0,0,0,uint8_t(0x50+electrode),0,0,0};
+  _pWire->beginTransmission(_deviceAddr);
+  for(unsigned i=0;i<sizeof(msg);i++)_pWire->write(msg[i]);
+  if(_pWire->endTransmission())return -1;
+  int value=-1;bool acknowledged=false;
+  for(int i=0;i<180;i++){
+    if(tsRead()!=LOW){delay(1);continue;}
+    uint8_t response[72]={};
+    uint8_t count=readConfig(response,sizeof(response));
+    if(count<16)continue;
+    if(response[3]==0xA2 && little16(response+4)==0x50+electrode){
+      uint32_t result=little32(response+8);
+      if(result<=255)value=int(result);
+    }
+    if(response[3]==0x15 && response[4]==0x06){
+      if(little16(response+6)!=0)return -1;
+      acknowledged=true;
+    }
+    if(value>=0 && acknowledged)return value;
+  }
+  return -1;
+}
+static uint8_t electrodeMaskHigh(){
+  return (Tune::electrodeTelemetry?0x10:0) | (Tune::cicTelemetry?0x08:0);
+}
+static uint8_t dataMaskLow(){return Tune::mode==1?0x13:0x1E;}
 void TelemetryMGC3130::requestSnapshot(){
   // One-shot 0x91 only when the usual change-driven stream goes quiet.
-  const uint8_t cmd[12]={0xA2,0,0,0,0x1E,0,0,0,0xFF,0xFF,0xFF,0xFF};
+  const uint8_t cmd[12]={0xA2,0,0,0,dataMaskLow(),electrodeMaskHigh(),0,0,0x3F,0x18,0,0};
   ++requests;
   if(setRuntimeParameter(cmd,sizeof(cmd))!=sizeof(cmd))++requestErrors;
 }
@@ -141,7 +176,7 @@ int8_t TelemetryMGC3130::disableAirWheel(void) {
   return configureRuntime(buf, sizeof(buf));
 }
 int8_t TelemetryMGC3130::enableGestures(void) {
-  const uint8_t buf[] = {0x85, 0x00, 0x00, 0x00, 0x7F, 0x00, 0x00, 0x00, 0x7F, 0x00, 0x00, 0x00};
+  const uint8_t buf[] = {0x85, 0x00, 0x00, 0x00, uint8_t(Tune::mode==1?(Tune::pptVertical?0x1F:0x07):0x7F), 0x00, 0x00, 0x00, 0x7F, 0x00, 0x00, 0x00};
   return configureRuntime(buf, sizeof(buf));
 }
 int8_t TelemetryMGC3130::disableGestures(void) {
@@ -150,11 +185,11 @@ int8_t TelemetryMGC3130::disableGestures(void) {
 }
 int8_t TelemetryMGC3130::enableDataOutput(void) {
   // Also report clipping and DSP transitions (bits 17,18), even without new XYZ.
-  const uint8_t buf[] = {0xA0, 0x00, 0x00, 0x00, 0x1E, 0x00, 0x06, 0x00, 0xFF, 0xFF, 0xFF, 0xFF};
+  const uint8_t buf[] = {0xA0, 0x00, 0x00, 0x00, dataMaskLow(), electrodeMaskHigh(), 0x06, 0x00, 0x3F, 0x18, 0x07, 0x80};
   return configureRuntime(buf, sizeof(buf));
 }
 int8_t TelemetryMGC3130::lockDataOutput(void) {
-  const uint8_t buf[] = {0xA1, 0x00, 0x00, 0x00, 0x1E, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF};
+  const uint8_t buf[] = {0xA1, 0x00, 0x00, 0x00, dataMaskLow(), electrodeMaskHigh(), 0x00, 0x00, 0x3F, 0x18, 0x00, 0x00};
   return configureRuntime(buf, sizeof(buf));
 }
 
@@ -195,15 +230,15 @@ void TelemetryMGC3130::sensorDataRecv(void) {
   memset(&_diag, 0, sizeof(_diag));
   memset(&info, 0, sizeof(info));
   position = false;
-  _diag.requested = 24;
+  _diag.requested = 24 + (Tune::electrodeTelemetry?20:0) + (Tune::cicTelemetry?20:0) + 4;
   _diag.transfer_ready = (tsRead() == LOW);
   if (!_diag.transfer_ready) {
     ++_counters.transfer_not_ready;
     return;
   }
-  uint8_t pbuf[24];
+  uint8_t pbuf[72];
   memset(pbuf, 0, sizeof(pbuf));
-  uint8_t received = readSensor(pbuf, sizeof(pbuf));
+  uint8_t received = readSensor(pbuf, _diag.requested);
   _diag.count = received;
   _diag.read_ok = received >= 8 && pbuf[0] >= 8 && pbuf[0] <= received;
   if (!_diag.read_ok) {
@@ -217,7 +252,7 @@ void TelemetryMGC3130::sensorDataRecv(void) {
   }
   ++_counters.frames_received;
   _diag.raw_len = pbuf[0];
-  memcpy(_diag.raw, pbuf, 24);
+  memcpy(_diag.raw, pbuf, _diag.raw_len);
   _diag.length = pbuf[0];
   _diag.header_flags = pbuf[1];
   _diag.message_seq = pbuf[2];
@@ -236,7 +271,8 @@ void TelemetryMGC3130::sensorDataRecv(void) {
   const uint16_t mask = _diag.output_mask;
   uint8_t offset = 8 + ((mask & 1) ? 2 : 0);
   const unsigned required = offset + ((mask & 2) ? 4 : 0) + ((mask & 4) ? 4 : 0)
-                            + ((mask & 8) ? 2 : 0) + ((mask & 16) ? 6 : 0);
+                            + ((mask & 8) ? 2 : 0) + ((mask & 16) ? 6 : 0)
+                            + ((mask & 32)?4:0) + ((mask & 0x800)?20:0) + ((mask & 0x1000)?20:0);
   if (pbuf[3] != 0x91 || !(mask & 0x1E) || required > _diag.length) {
     ++_counters.unmatched_frames;
     return;
@@ -261,6 +297,26 @@ void TelemetryMGC3130::sensorDataRecv(void) {
     _diag.library_x = info.xPosition;
     _diag.library_y = info.yPosition;
     _diag.library_z = info.zPosition;
+  }
+  if(mask & 16)offset+=6;
+  if(mask & 32)offset+=4;
+  // Float32 data are IEEE 754 little endian, S,W,N,E,C. Never pass NaN/Inf to JSON.
+  if(mask & 0x800){
+    _diag.cic_valid=true;
+    for(int i=0;i<5;i++){
+      uint32_t bits=little32(pbuf+offset+i*4);
+      memcpy(&_diag.cic[i],&bits,sizeof(bits));
+      _diag.cic_valid &= isfinite(_diag.cic[i]);
+    }
+    offset+=20;
+  }
+  if(mask & 0x1000){
+    _diag.sd_valid=_diag.raw_data_valid;
+    for(int i=0;i<5;i++){
+      uint32_t bits=little32(pbuf+offset+i*4);
+      memcpy(&_diag.sd[i],&bits,sizeof(bits));
+      _diag.sd_valid &= isfinite(_diag.sd[i]);
+    }
   }
 }
 

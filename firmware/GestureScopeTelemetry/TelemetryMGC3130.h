@@ -36,7 +36,7 @@ class TelemetryMGC3130 {
     uint8_t header_flags;
     uint8_t message_seq;
     uint8_t message_id;
-    uint8_t raw[32];
+    uint8_t raw[72];
     uint8_t raw_len;
     uint16_t output_mask;
     uint8_t timestamp;
@@ -45,6 +45,8 @@ class TelemetryMGC3130 {
     bool airwheel_valid;
     bool raw_data_valid;
     bool noise_power_valid;
+    bool sd_valid, cic_valid;
+    float sd[5], cic[5];
     bool environmental_noise;
     bool clipping;
     bool dsp_running;
@@ -74,6 +76,8 @@ class TelemetryMGC3130 {
   int8_t enableDataOutput(void);
   int8_t lockDataOutput(void);
   int8_t calibrate();
+  int8_t setSignalMatching(uint8_t electrode, uint8_t value);
+  int readSignalMatching(uint8_t electrode);
   void requestSnapshot();
   int configCode = 0;
   uint32_t requests = 0, requestErrors = 0;

@@ -8,6 +8,8 @@ struct Observation {
   uint16_t touch;
   bool valid, running, clipped, progress;
   int x, y, z;
+  bool sdValid;
+  float sd[5];
 };
 
 struct Decision {
@@ -31,6 +33,66 @@ class GestureEngine {
   bool lost=false, overlap=false, multiDone=false, motionAllowed=false, holdReady=false;
   int hx=0,hy=0,hz=0,sx=0,sy=0,px=0,py=0,mouseX=0,mouseY=0;
   int path=0;
+  bool pptLatched=false;
+  struct ElectrodePoint {uint32_t t;float x,y,w,e,s,n;};
+  ElectrodePoint electrodeHistory[128];
+  unsigned electrodeHead=0,electrodeCount=0;
+  uint32_t lastElectrode=0;
+  static float amplitude(float value){return value>0?value:0;}
+  uint8_t electrodeStroke(const Observation &f){
+    if(!Tune::electrodeFallback || !f.sdValid || !f.running){
+      electrodeCount=0;return 0;
+    }
+    if(electrodeCount && f.now-lastElectrode>Tune::maxGapMs)electrodeCount=0;
+    if(!electrodeCount)electrodeHead=0;
+    const float s=amplitude(f.sd[0]),w=amplitude(f.sd[1]),n=amplitude(f.sd[2]),e=amplitude(f.sd[3]);
+    const float x=(e-w)/(e+w+1.0f),y=(n-s)/(n+s+1.0f);
+    while(electrodeCount && (electrodeCount==128 || f.now-electrodeHistory[electrodeHead].t>650)){
+      electrodeHead=(electrodeHead+1)%128;--electrodeCount;
+    }
+    electrodeHistory[(electrodeHead+electrodeCount)%128]={f.now,x,y,w,e,s,n};
+    ++electrodeCount;lastElectrode=f.now;
+    if(electrodeCount<5)return 0;
+    // Search an actual crossing. Both opposing electrodes must respond; a dead channel
+    // or a common-mode increase cannot be turned into a coordinate or a swipe.
+    for(unsigned start=0;start+4<electrodeCount;start++){
+      const auto &a=electrodeHistory[(electrodeHead+start)%128];
+      if(f.now-a.t<100)continue;
+      if(f.now-a.t>650)continue;
+      const float dx=x-a.x,dy=y-a.y;
+      float ax=dx<0?-dx:dx,ay=dy<0?-dy:dy;
+      bool horizontal=ax>ay;
+      float first=horizontal?a.x:a.y,last=horizontal?x:y;
+      if(!((first<-Tune::electrodeCross && last>Tune::electrodeCross)||
+           (first>Tune::electrodeCross && last<-Tune::electrodeCross)))continue;
+      if(horizontal? ax<1.6f*ay:ay<1.6f*ax)continue;
+      float peak1=0,peak2=0,pathTotal=0,prev=first;
+      for(unsigned j=start;j<electrodeCount;j++){
+        const auto &p=electrodeHistory[(electrodeHead+j)%128];
+        float q=horizontal?p.x:p.y;
+        float delta=q-prev;pathTotal+=delta<0?-delta:delta;prev=q;
+        float u=horizontal?p.w:p.s,v=horizontal?p.e:p.n;
+        if(u>peak1)peak1=u;
+        if(v>peak2)peak2=v;
+      }
+      if(peak1<Tune::electrodeMin || peak2<Tune::electrodeMin ||
+         (horizontal?ax:ay)<0.7f*pathTotal)continue;
+      return horizontal?(dx>0?2:3):(dy>0?4:5);
+    }
+    return 0;
+  }
+  static bool pptDirection(uint8_t raw){
+    return raw==2||raw==3||(Tune::pptVertical&&(raw==4||raw==5));
+  }
+  static uint8_t pptAction(uint8_t raw){return raw==2||raw==5 ? 1:2;}
+  Decision page(uint8_t raw,const char *reason,uint32_t now){
+    if(!pptDirection(raw))return Decision(direction(raw),"conflict","mode_filter");
+    if(acted && now-lastAction<Tune::pptCooldownMs)
+      return Decision(direction(raw),"cooldown_blocked","action_spacing");
+    pptLatched=true;acted=true;lastAction=now;
+    count=0;
+    return Decision(direction(raw),"recognized",reason,pptAction(raw));
+  }
   // Sliding history avoids erasing the start of a swipe at a fixed window boundary.
   struct Point {uint32_t time; int x,y;};
   static constexpr unsigned capacity=128;
@@ -81,7 +143,7 @@ class GestureEngine {
     const int x=px-sx, y=py-sy;
     const int ax=mag(x),ay=mag(y), major=ax>ay?ax:ay, minor=ax>ay?ay:ax;
     const uint32_t span=lastPoint-swipeStart;
-    if(count<5 || span<110 || span>Tune::swipeMs || major<Tune::swipeTravel ||
+    if(count<5 || span<110 || span>Tune::swipeMs || major<(Tune::mode==1?Tune::pptTravel:Tune::swipeTravel) ||
        major<3*minor || 100LL*major<76LL*path)return 0;
     return ax>ay?(x>0?2:3):(y>0?4:5);
   }
@@ -109,6 +171,7 @@ class GestureEngine {
     const uint16_t edge=f.touch & ~lastTouch;
     const uint8_t taps=(edge>>5)&31, doubles=(edge>>10)&31, contact=f.touch&31;
     lastRaw=f.raw;lastTouch=f.touch;
+    const uint8_t electrode=electrodeStroke(f);
     const bool good=f.running && !((GESTURE_SCOPE_HID || Tune::rejectClipping) && f.clipped);
     if(!good){recovering=true;lastBad=now;}
     if(recovering && now-lastBad>=Tune::recoveryMs)recovering=false;
@@ -116,6 +179,7 @@ class GestureEngine {
       bool cancelled=waitingPad!=0;
       waitingPad=0; leave();
       // Preserve what the chip reported. Quality controls output, never the raw label.
+      electrodeCount=0;
       if(cancelled || newGesture || edge){
         const char *candidate=doubles?"double_tap":taps?"tap":
           newGesture?(f.raw<=7?direction(f.raw):"unknown"):(edge&31)?"touch":"tap_cancelled";
@@ -124,6 +188,8 @@ class GestureEngine {
       return Decision();
     }
     if(tracking && now-lastPoint>=Tune::leaveMs)leave();
+    if(!f.valid && !f.progress && !f.raw && now-lastPoint>=Tune::leaveMs)pptLatched=false;
+    if(pptLatched && !f.raw && !f.progress && now-lastAction>=Tune::pptCooldownMs)pptLatched=false;
     const bool gap=lost || !tracking || now-lastPoint>Tune::maxGapMs;
     const bool multiple=contact && (contact & (contact-1));
     if(!multiple || !f.valid || gap)overlap=false;
@@ -156,7 +222,7 @@ class GestureEngine {
       holdReady=false;mouseX=f.x;mouseY=f.y;lastMotion=now;
     }
     // Chip Double Tap has priority over Tap and over contact level.
-    if(doubles || taps){
+    if(Tune::mode!=1 && (doubles || taps)){
       if(hadTap && now-lastTapResult<Tune::doubleMs && doubles && !waitingPad)
         return Decision("double_tap","same_state","late_double");
       if(doubles || (waitingPad && (waitingPad&taps) && now-tapTime>=Tune::tapDebounceMs)){
@@ -170,6 +236,26 @@ class GestureEngine {
       return Decision();
     }
     const uint8_t geometric = tracking && now-lastPoint<=Tune::maxGapMs ? stroke() : 0;
+    if(Tune::mode==1){
+      if(pptLatched)return Decision();
+      if(newGesture){
+        if(f.raw==1){
+          if(pptDirection(geometric))return page(geometric,"ppt_path_recovery",now);
+          if(pptDirection(electrode) && !f.clipped){electrodeCount=0;return page(electrode,"ppt_sd_recovery",now);}
+          return Decision("garbage","ignored_garbage","garbage_model");
+        }
+        if(!pptDirection(f.raw))return Decision(direction(f.raw),"conflict","mode_filter");
+        if(geometric && geometric!=f.raw)return Decision(direction(f.raw),"conflict","opposite_path");
+        if(geometric==f.raw)return page(f.raw,"ppt_confirmed",now);
+        if(!geometric && electrode==f.raw && !f.clipped){electrodeCount=0;return page(f.raw,"ppt_sd",now);}
+        if(Tune::pptChipFallback)return page(f.raw,"ppt_chip",now);
+        return Decision(direction(f.raw),"conflict","missing_path");
+      }
+      // Clean sustained motion can independently confirm a page turn. Cooldown prevents duplicates.
+      if(!f.raw && !f.progress && !f.touch && pptDirection(geometric))
+        return page(geometric,"ppt_path",now);
+      return Decision();
+    }
     if(Tune::multi && !multiDone && !following() && !waitingPad && overlap && now-multiStart>=Tune::multiMs &&
        (geometric==2 || geometric==3) && (!f.raw || f.raw==geometric)){
       multiDone=true;
@@ -185,6 +271,11 @@ class GestureEngine {
           count=0; tracking=false; holdReady=false; arrived=false;
           return Decision(direction(geometric),"path_candidate","garbage_path");
         }
+        if(!GESTURE_SCOPE_HID && electrode && !following() && !f.touch && !f.progress &&
+           (!acted || now-lastAction>=Tune::cooldownMs)){
+          electrodeCount=0;
+          return Decision(direction(electrode),"path_candidate","electrode_path");
+        }
         return Decision(id,"ignored_garbage","garbage_model");
       }
       if(f.raw<2 || f.raw>7)return Decision("unknown","unbound","unmapped_raw");
@@ -192,6 +283,9 @@ class GestureEngine {
       if(waitingPad || contact || multiDone)return Decision(id,"conflict","touch_priority");
       if(Tune::directionGuard && f.raw<=5 && geometric && geometric!=f.raw)
         return Decision(id,"conflict","opposite_path");
+      if(f.raw<=5 && !geometric && electrode==f.raw && !f.clipped){
+        electrodeCount=0;return allow(id,f.raw-1,"electrode_confirmed",now);
+      }
       if(Tune::requirePath && (f.raw<=5 ? geometric!=f.raw :
            (!tracking || count<5 || now-lastPoint>Tune::maxGapMs || path<Tune::swipeTravel)))
         return Decision(id,GESTURE_SCOPE_HID?"conflict":"chip_only","missing_path");

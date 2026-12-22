@@ -34,3 +34,14 @@ def test_score_misses_duplicates_and_idle_separately():
     assert metrics["attempts"]==3 and metrics["detected"]==2 and metrics["correct"]==1
     assert metrics["classification_rate"]==0.5 and metrics["success_rate"]==0.3333
     assert metrics["false_triggers"]==1
+
+
+def test_ppt_trajectory_and_rejection(tmp_path):
+    cc=shutil.which("c++")
+    if not cc:pytest.skip("Host C++ compiler required")
+    for header in ("Tuning.h","GestureEngine.h"):
+        src=(ROOT/"firmware"/"GestureScopeTelemetry"/header).read_text()
+        (tmp_path/header).write_text(src.replace("constexpr int mode = 0;","constexpr int mode = 1;"))
+    binary=tmp_path/"ppt"
+    subprocess.run([cc,"-std=c++11","-DGESTURE_SCOPE_HID=1","-I",str(tmp_path),str(ROOT/"tools/firmware_host_check/ppt_test.cpp"),"-o",str(binary)],check=True)
+    subprocess.run([str(binary)],check=True)

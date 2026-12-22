@@ -61,6 +61,9 @@ export interface FramePayload {
   message?: string
   position_valid?: boolean
   xyz?: [number, number, number] | null
+  filtered_xyz?: [number,number,number] | null
+  sd?: number[] | null
+  cic?: number[] | null
   library_xyz?: [number, number, number]
   gesture_id?: string
   decided_ms?: number

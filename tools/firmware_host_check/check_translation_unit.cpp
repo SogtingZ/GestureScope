@@ -28,6 +28,13 @@ int main() {
   delay(60);
   Wire.data = {12,0,62,0x91,2,0,58,129,3,0,0,0};
   gestureScopeLoop();
+  delay(60);
+  Wire.data = {44,0,63,0x91,30,0x10,59,0x85,0,0,0,0,0,0,0,0,0,0,0x20,0x4e,0x20,0x4e,0x20,0x4e};
+  for(float value: {10.f,-20.f,30.f,40.f,50.f}){
+    uint32_t bits;memcpy(&bits,&value,sizeof(bits));
+    for(int i=0;i<4;i++)Wire.data.push_back(uint8_t(bits>>(8*i)));
+  }
+  gestureScopeLoop();
   delay(1100);
   Wire.data = {24,8,63,0x91,30,1,56,0x81,0,0,0,0};
   gestureScopeLoop();

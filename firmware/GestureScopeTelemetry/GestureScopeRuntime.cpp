@@ -23,7 +23,7 @@
 #include "TelemetryMGC3130.h"
 
 #ifndef GESTURE_SCOPE_FIRMWARE_VERSION
-#define GESTURE_SCOPE_FIRMWARE_VERSION "0.3.3"
+#define GESTURE_SCOPE_FIRMWARE_VERSION "0.3.4"
 #endif
 #ifndef GESTURE_SCOPE_BUILD_ID
 #define GESTURE_SCOPE_BUILD_ID "0000000000000000"
@@ -156,11 +156,15 @@ static void sendHello() {
   body += ",\"airwheel_enabled\":false,\"gestures_enabled\":";
   body += boolText(!Tune::positionOnly);
   body += ",\"touch_enabled\":";
-  body += boolText(!Tune::positionOnly);
+  body += boolText(!Tune::positionOnly && Tune::mode!=1 && Tune::touchEnabled);
   body += ",\"approach_enabled\":";
   body += boolText(Tune::approach);
   body += ",\"position_only\":";
   body += boolText(Tune::positionOnly);
+  body += ",\"electrode_telemetry\":";
+  body += boolText(Tune::electrodeTelemetry);
+  body += ",\"ppt_vertical\":";
+  body += boolText(Tune::pptVertical);
   body += ",\"cooldown_ms\":";
   body += String((unsigned)Tune::cooldownMs);
   body += ",\"wheel_step\":";
@@ -214,6 +218,12 @@ static void sendInit(const char *step, const char *status, uint8_t attempt, int 
   sendBody(body);
 }
 
+static int afeApplied[5]={-1,-1,-1,-1,-1};
+static void appendAfe(String &body){
+  body += ",\"afe_applied\":[";
+  for(int i=0;i<5;i++){if(i)body+=",";body+=String(afeApplied[i]);}
+  body += "]";
+}
 static void sendHeartbeat(uint32_t nowMs) {
   String body;
   body.reserve(240);
@@ -245,6 +255,7 @@ static void sendHeartbeat(uint32_t nowMs) {
   body += String(Tune::mode);
   body += ",\"position_only\":";
   body += boolText(Tune::positionOnly);
+  appendAfe(body);
   body += "}";
   sendBody(body);
 }
@@ -311,6 +322,20 @@ static void sendStats(uint32_t nowMs) {
   sendBody(body);
 }
 
+static bool filterReady=false;
+static float smooth[3]={};
+static uint32_t lastFilterTime=0;
+static void updatePositionFilter(const TelemetryMGC3130::FrameDiagnostics &d,uint32_t now){
+  if(!d.position_valid){filterReady=false;return;}
+  int xyz[3]={sensor.getPositionX(),sensor.getPositionY(),sensor.getPositionZ()};
+  bool rail=d.clipping && (xyz[0]==0||xyz[0]==65535||xyz[1]==0||xyz[1]==65535||xyz[2]==0||xyz[2]==65535);
+  if(rail){filterReady=false;return;}
+  for(int i=0;i<3;i++){
+    if(!filterReady||now-lastFilterTime>Tune::maxGapMs)smooth[i]=xyz[i];
+    else smooth[i]+=Tune::positionAlpha*(xyz[i]-smooth[i]);
+  }
+  lastFilterTime=now;filterReady=true;
+}
 static void appendFrameFields(String &body, const TelemetryMGC3130::FrameDiagnostics &d, uint8_t rawGesture, uint32_t rawTouchMask, bool compact = false, bool finalTap = false) {
   uint16_t x = sensor.getPositionX();
   uint16_t y = sensor.getPositionY();
@@ -324,6 +349,27 @@ static void appendFrameFields(String &body, const TelemetryMGC3130::FrameDiagnos
   body += String((unsigned)d.output_mask);
   body += ",\"system_info\":";
   body += String((unsigned)d.system_info);
+  body += ",\"sd\":";
+  if(d.sd_valid){
+    body += "[";
+    for(int i=0;i<5;i++){
+      if(i)body += ",";
+      char number[32];
+      snprintf(number,sizeof(number),"%.6g",double(d.sd[i]));
+      body += number;
+    }
+    body += "]";
+  } else body += "null";
+  body += ",\"cic\":";
+  if(d.cic_valid){
+    body += "[";
+    for(int i=0;i<5;i++){
+      if(i)body += ",";
+      char number[32];snprintf(number,sizeof(number),"%.6g",double(d.cic[i]+32000.0f));
+      body += number;
+    }
+    body += "]";
+  } else body += "null";
   body += ",\"position_valid\":";
   body += boolText(valid);
   body += ",\"dsp_running\":";
@@ -360,6 +406,12 @@ static void appendFrameFields(String &body, const TelemetryMGC3130::FrameDiagnos
   } else {
     body += "null";
   }
+  body += ",\"filtered_xyz\":";
+  if(valid && filterReady){
+    body += "[";
+    for(int i=0;i<3;i++){if(i)body += ",";body+=String(int(smooth[i]+0.5f));}
+    body += "]";
+  }else body += "null";
   body += ",\"pointer_active\":";
   body += boolText(engine.following());
   body += ",\"tap_pending\":";
@@ -456,6 +508,71 @@ static int8_t noOperationGestureEnable() { return sensor.enableGestures(); }
 static int8_t noOperationTouchEnable() { return sensor.enableTouchDetection(); }
 static int8_t noOperationAirwheelDisable() { return sensor.disableAirWheel(); }
 
+// Sample actual CIC after an AFE change. This is an empty-field experiment,
+// not a position calibration. Read the original runtime setting before altering it.
+static bool collectCic(float (&mean)[5]){
+  int count=0;
+  for(int i=0;i<5;i++)mean[i]=0;
+  for(int i=0;i<180 && count<12;i++){
+    sensor.sensorDataRecv();
+    const auto &frame=sensor.diagnostics();
+    if(frame.frame_matched && frame.cic_valid){
+      for(int k=0;k<5;k++)mean[k]+=frame.cic[k]+32000.0f;
+      ++count;
+    }
+    delay(2);
+  }
+  if(count<6)return false;
+  for(int k=0;k<5;k++)mean[k]/=count;
+  return true;
+}
+static float afeDistance(float value){return value>32000?value-32000:32000-value;}
+static bool tuneAfeEmptyField(uint32_t now){
+  if(!Tune::afeAutoTune)return true;
+  int original[5];
+  for(int channel=0;channel<5;channel++){
+    original[channel]=sensor.readSignalMatching(channel);
+    if(original[channel]<0){
+      sendInit("afe_auto","skipped",1,-1,"模块不支持读回 AFE 参数，保留原值",now);return true;
+    }
+  }
+  for(int i=0;i<5;i++)afeApplied[i]=original[i];
+  float before[5];
+  if(!collectCic(before)){
+    sendInit("afe_auto","skipped",1,-1,"没有 CIC 数据，保留 AFE 原值",now);return true;
+  }
+  bool restore=false;
+  for(int channel=0;channel<5 && !restore;channel++){
+    if(before[channel]>10000 && before[channel]<55000)continue;
+    int best=original[channel];float bestScore=afeDistance(before[channel]);
+    const int offsets[]={-64,-32,-16,16,32,64};
+    for(int delta:offsets){
+      int candidate=original[channel]+delta;
+      if(candidate<0||candidate>255)continue;
+      if(sensor.setSignalMatching(channel,uint8_t(candidate))!=0){restore=true;break;}
+      delay(40);
+      float current[5];
+      if(!collectCic(current)){restore=true;break;}
+      float score=afeDistance(current[channel]);
+      if(score+1000<bestScore){best=candidate;bestScore=score;}
+    }
+    if(!restore && sensor.setSignalMatching(channel,uint8_t(best))!=0)restore=true;
+    if(!restore){
+      afeApplied[channel]=best;
+      String msg=String("AFE 通道 ")+String(channel)+" 原值 "+String(original[channel])+" 试验值 "+String(best);
+      sendInit("afe_channel", "ok", channel+1,best,msg,now);
+    }
+  }
+  if(restore){
+    bool restored=true;
+    for(int i=0;i<5;i++){restored &= sensor.setSignalMatching(i,uint8_t(original[i]))==0;afeApplied[i]=original[i];}
+    sendInit("afe_auto",restored?"skipped":"failed",1,-1,restored?"试验未完成，已恢复原值":"AFE 原值恢复失败，请断电复位",now);
+    return restored;
+  }
+  sendInit("afe_auto","ok",1,0,"空场 CIC 匹配试验完成，随后重新校准",now);
+  return true;
+}
+
 void gestureScopeSetup() {
   previousMicros = micros();
   totalMicros = 0;
@@ -482,15 +599,25 @@ void gestureScopeSetup() {
   sendInit("sensor_reset_begin", "start", 1, -1, "复位并执行基线 begin 配置", nowMs);
   sensor.begin();
   sendInit("sensor_reset_begin","ok",1,0,"复位时序完成",nowMs);
+  for(uint8_t i=0;i<5;i++){
+    if(Tune::afeMatch[i]<0)continue;
+    if(Tune::afeMatch[i]>255 || sensor.setSignalMatching(i,uint8_t(Tune::afeMatch[i]))!=0){
+      sendInit("afe_match","failed",1,sensor.configCode,"AFE 通道设置失败，请恢复默认 -1",nowMs);
+      firmwarePhase="init_failed";return;
+    }
+    afeApplied[i]=Tune::afeMatch[i];
+    sendInit("afe_match","ok",1,0,"应用 AFE RAM 参数",nowMs);
+  }
   if(configureWithRetry("airwheel_off",noOperationAirwheelDisable,nowMs) ||
      configureWithRetry(Tune::positionOnly?"gestures_off":"gestures_on",
        [](){return Tune::positionOnly?sensor.disableGestures():noOperationGestureEnable();},nowMs) ||
-     configureWithRetry(Tune::positionOnly?"touch_off":"touch_on",
-       [](){return Tune::positionOnly?sensor.disableTouchDetection():noOperationTouchEnable();},nowMs) ||
+     configureWithRetry(Tune::positionOnly||Tune::mode==1||!Tune::touchEnabled?"touch_off":"touch_on",
+       [](){return Tune::positionOnly||Tune::mode==1||!Tune::touchEnabled?sensor.disableTouchDetection():noOperationTouchEnable();},nowMs) ||
      configureWithRetry(Tune::approach?"approach_on":"approach_off",
        [](){return Tune::approach?sensor.enableApproachDetection():sensor.disableApproachDetection();},nowMs) ||
      configureWithRetry("data_output_enable",[](){return sensor.enableDataOutput();},nowMs) ||
      configureWithRetry("data_output_lock",[](){return sensor.lockDataOutput();},nowMs) ||
+     !tuneAfeEmptyField(nowMs) ||
      configureWithRetry("calibrate",[](){return sensor.calibrate();},nowMs)){
     firmwarePhase="init_failed";
     return;
@@ -531,8 +658,13 @@ void gestureScopeLoop() {
     uint16_t touch = (uint16_t)(d.touch_word & 0x7FFFUL);
     firmwarePhase = d.dsp_running ? "running" : "degraded_dsp_not_running";
     const bool progress = (d.gesture_word & 0x80000000UL) != 0;
-    Observation f={nowMs,rawGesture,touch,d.position_valid,d.dsp_running,d.clipping,progress,
+    updatePositionFilter(d,nowMs);
+    // Rail samples during clipping are still logged as chip-valid, but are unsuitable for movement.
+    bool usablePosition=d.position_valid && filterReady;
+    Observation f={nowMs,rawGesture,touch,usablePosition,d.dsp_running,d.clipping,progress,
                    sensor.getPositionX(),sensor.getPositionY(),sensor.getPositionZ()};
+    f.sdValid=d.sd_valid;
+    for(int i=0;i<5;i++)f.sd[i]=d.sd[i];
     Decision result=Tune::positionOnly ? Decision() : engine.observe(f);
     moveControl(engine.dx, engine.dy);
     if(result.id || result.pending){

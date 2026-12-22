@@ -9,11 +9,25 @@ namespace Tune {
 // 0 全部，1 仅水平翻页，2 鼠标。模式不能绕开 HID 总开关。
 constexpr int mode = 0;
 constexpr bool positionOnly = false; // 仅作定位对照，关闭芯片手势和触摸
-constexpr bool approach = true; // 沿用组员实测设置
+constexpr bool approach = true;
+constexpr bool electrodeTelemetry = true; // Five SD channels in the 0x91 payload.
+constexpr bool cicTelemetry = true; // Optional raw baseline during AFE tuning.
+constexpr bool afeAutoTune = false; // Empty-field calibration preset only; RAM settings revert on reset.
+constexpr uint32_t i2cClock = 400000; // GestIC supports 400 kHz; use 100000 on long/noisy wiring.
+constexpr int afeMatch[5] = {-1,-1,-1,-1,-1}; // S,W,N,E,C; -1 keeps module settings, 0..255 RAM-only.
+constexpr bool pptVertical = true; // Down = next slide, up = previous.
+constexpr bool pptChipFallback = true; // Clean chip result may page when position drops out.
+constexpr uint32_t pptCooldownMs = 850;
+constexpr int pptTravel = 10000; // Smaller than generic motion threshold.
+constexpr float positionAlpha = 0.55f; // EMA used only for display of consecutive valid XYZ.
+constexpr bool touchEnabled = true; // 沿用组员实测设置
+constexpr float electrodeMin = 8.0f; // SD amplitude per opposing electrode, tune with measured baselines.
+constexpr float electrodeCross = 0.25f; // Require a change from one side to its opposite.
+constexpr bool electrodeFallback = true;
 constexpr bool recoverSwipe = true; // 仅观测，芯片拒识时保留独立轨迹候选
 static_assert(!positionOnly || !GESTURE_SCOPE_HID, "Position test cannot use HID");
 constexpr bool requirePath = true;   // 划动需要方向匹配的轨迹，画圈至少需要连续定位
-constexpr uint32_t probeMs = 250;    // 空闲时请求状态快照，0 关闭
+constexpr uint32_t probeMs = 100;    // 空闲时请求状态快照，0 关闭
 constexpr uint32_t recoveryMs = 450; // 削顶或 DSP 停止后的静默期
 static_assert(mode>=0 && mode<=2 && (!probeMs || probeMs>=100), "Check mode / probe period");
 constexpr uint32_t cooldownMs = 320;       // 翻页、画圈等动作之间的最短间隔

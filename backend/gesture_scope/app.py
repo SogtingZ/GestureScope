@@ -426,7 +426,7 @@ def create_app(
             raise HTTPException(400, str(exc)) from exc
 
     @app.post("/api/firmware/preset/{mode}")
-    async def choose_preset(mode: Literal["observe","position","ppt","mouse","project"], svc: ScopeService = Depends(get_service)):
+    async def choose_preset(mode: Literal["observe","position","continuous","calibrate","ppt","mouse","project"], svc: ScopeService = Depends(get_service)):
         try:
             root = await asyncio.to_thread(workbench.preset,svc.project_root,svc.data_dir,mode)
             info = svc.firmware.inspect(root)

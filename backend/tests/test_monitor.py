@@ -40,6 +40,9 @@ def test_cpp_driver_and_protocol(tmp_path):
     assert rows[-1]["short_reads"]==1
     assert rows[-2]["init_step"]=="calibrate"
     assert events[0]["policy"]["reason"]=="missing_path"
+    assert samples[-1]["sd"]==[10,-20,30,40,50]
+    assert samples[-1]["xyz"]==[20000,20000,20000]
+    assert samples[-1]["filtered_xyz"] is not None
 
 
 @pytest.mark.asyncio
