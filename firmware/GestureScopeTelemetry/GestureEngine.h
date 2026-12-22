@@ -253,7 +253,8 @@ class GestureEngine {
   uint32_t downAt=0, releasedAt=0, lastPreviewFrame=0;
   float peak=0;
   uint32_t aboveAt=0;
-  int depth=0, pressX=0;
+  int depth=0, pressX=0, pressY=0;
+  bool steadyPress=false;
   static constexpr uint32_t previewDoubleMs=660;
 
   uint8_t circlePreview(const Observation &f){
@@ -312,17 +313,20 @@ class GestureEngine {
       peak=center;
       depth=f.z;
       pressX=f.x;
+      pressY=f.y;
+      steadyPress=true;
       loopSize=0;
     }
     if(f.raw>=1 && f.raw<=5 && !pressing)previewPending=false;
     if(pressing){
       if(f.valid && f.z<depth)depth=f.z;
       if(center>peak)peak=center;
-      if(f.now-downAt>280)pressing=false;
+      if(f.valid && (mag(f.x-pressX)>3800 || mag(f.y-pressY)>9500))steadyPress=false;
+      // A slow release is common on the cover. Limit the extension to a stationary press.
+      if(f.now-downAt>(steadyPress?520u:280u))pressing=false;
       else if(center<peak*0.70f && (!f.valid || f.z>depth+4800)){
         pressing=false;
-        armed=true;
-        aboveAt=f.now;
+        armed=false;
         if(f.now-downAt<35 || !f.valid || mag(f.x-pressX)>3800)return Decision();
         if(previewPending && f.now-releasedAt>=Tune::tapDebounceMs){
           previewPending=false;
