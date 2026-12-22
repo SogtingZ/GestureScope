@@ -10,7 +10,7 @@ const modes = [
   {id:'mouse', name:'鼠标', icon:MousePointer2, hint:'移动手指控制系统指针，轻触单击或双击。移开手后可以重新定位。'},
   {id:'volume', name:'音量', icon:Volume2, hint:'顺时针增加，逆时针降低。每次识别发送一次音量键。'},
   {id:'brightness', name:'亮度', icon:Sun, hint:'顺时针调亮，逆时针调暗。需系统与显示器支持 USB 亮度键。'},
-  {id:'draw', name:'隔空绘画', icon:PenTool, hint:'靠近落笔，抬高手指断笔。调节落笔高度以适应手势范围。'},
+  {id:'draw', name:'隔空绘画', icon:PenTool, hint:'高于阈值时移动空心光标，低于阈值时实心落笔。抬手可重新选择起点。'},
   {id:'pause', name:'暂停输出', icon:Pause, hint:'仍可观测手势和坐标。选择任一模式恢复控制。'},
 ]
 const actions:Record<string,string> = {
@@ -20,31 +20,51 @@ const actions:Record<string,string> = {
 
 function Drawing({samples}:{samples:RecordEnvelope[]}) {
   const canvas=useRef<HTMLCanvasElement>(null)
-  const last=useRef<{x:number,y:number,t:number}|null>(null)
+  const last=useRef<{x:number,y:number,t:number,down:boolean}|null>(null)
+  const processed=useRef<RecordEnvelope | undefined>(undefined)
+  const [cursor,setCursor]=useState(last.current)
   const [height,setHeight]=useState(22000)
   const [color,setColor]=useState('#08796f')
   const sample=samples.at(-1)?.frame
   useEffect(()=>{
     const ctx=canvas.current?.getContext('2d')
-    const xyz=sample?.filtered_xyz ?? sample?.xyz
-    if(!ctx || !sample || sample.t_ms===undefined || !xyz || sample.clipping || !sample.dsp_running || xyz[2]>height){
-      last.current=null
-      return
+    if(!ctx || !samples.length)return
+    // Consume every new frame, including lift frames batched by React.
+    const index=processed.current ? samples.lastIndexOf(processed.current) : -1
+    if(index<0)last.current=null
+    const start=index<0?samples.length-1:index+1
+    for(let i=start;i<samples.length;i++){
+      const frame=samples[i].frame
+      if(!frame?.xyz || frame.t_ms===undefined || frame.clipping || !frame.dsp_running || frame.demo_xy===null){
+        last.current=null
+        continue
+      }
+      const xyz=frame.filtered_xyz ?? frame.xyz
+      const u=frame.demo_xy ? frame.demo_xy[0]/10000 : xyz[0]/65535
+      const v=frame.demo_xy ? frame.demo_xy[1]/10000 : 1-xyz[1]/65535
+      const x=5+1190*Math.max(0,Math.min(1,u))
+      const y=5+590*Math.max(0,Math.min(1,v))
+      const t=frame.t_ms
+      const down=frame.xyz[2]<height
+      const prev=last.current
+      if(down){
+        const connected=prev?.down && t>prev.t && t-prev.t<150 && Math.hypot(x-prev.x,y-prev.y)<260
+        ctx.strokeStyle=color
+        ctx.lineWidth=5
+        ctx.lineCap='round'
+        ctx.beginPath()
+        if(connected)ctx.moveTo(prev.x,prev.y)
+        else ctx.moveTo(x,y)
+        ctx.lineTo(x,y)
+        ctx.stroke()
+      }
+      last.current={x,y,t,down}
     }
-    const x=xyz[0]/65535*1190+5
-    const y=(1-xyz[1]/65535)*590+5
-    const prev=last.current
-    if(prev && sample.t_ms>prev.t && sample.t_ms-prev.t<160 && Math.hypot(x-prev.x,y-prev.y)<260){
-      ctx.strokeStyle=color
-      ctx.lineWidth=5
-      ctx.lineCap='round'
-      ctx.beginPath()
-      ctx.moveTo(prev.x,prev.y)
-      ctx.lineTo(x,y)
-      ctx.stroke()
-    }
-    last.current={x,y,t:sample.t_ms}
-  },[sample,height,color])
+    processed.current=samples.at(-1)
+    setCursor(last.current)
+    const timer=setTimeout(()=>{last.current=null;setCursor(null)},250)
+    return ()=>clearTimeout(timer)
+  },[samples,height,color])
   function clear(){
     canvas.current?.getContext('2d')?.clearRect(0,0,1200,600)
     last.current=null
@@ -58,10 +78,17 @@ function Drawing({samples}:{samples:RecordEnvelope[]}) {
   return <div className="air-art">
     <div><input aria-label="笔色" type="color" value={color} onChange={e=>setColor(e.target.value)}/>
       <label>落笔高度 <input type="range" min="1000" max="65535" value={height} onChange={e=>setHeight(+e.target.value)}/> {height}</label>
+      <b>{cursor ? cursor.down ? "落笔" : "悬空移动" : "等待定位"}</b>
       <span>当前 Z {sample?.xyz?.[2] ?? '—'}</span>
       <button onClick={clear}><Trash2 size={15}/>清空</button><button onClick={save}><Download size={15}/>保存 PNG</button>
     </div>
-    <canvas ref={canvas} width={1200} height={600}/>
+    <div className="drawing-surface">
+      <canvas ref={canvas} width={1200} height={600}/>
+      {cursor && <i className="pen-tip" style={{
+        left:cursor.x/12+'%',top:cursor.y/6+'%',borderColor:color,
+        background:cursor.down?color:'transparent',
+      }}/>}
+    </div>
   </div>
 }
 

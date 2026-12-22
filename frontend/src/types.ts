@@ -61,6 +61,7 @@ export interface FramePayload {
   message?: string
   position_valid?: boolean
   xyz?: [number, number, number] | null
+  demo_xy?: [number,number] | null
   filtered_xyz?: [number,number,number] | null
   sd?: number[] | null
   cic?: number[] | null

@@ -455,6 +455,16 @@ static void sendSample(const TelemetryMGC3130::FrameDiagnostics &d, uint8_t rawG
   body += ",\"t_ms\":";
   body += String((unsigned long)nowMs);
   appendFrameFields(body, d, rawGesture, rawTouchMask, true);
+  if(demo==Demo::Draw || demo==Demo::Mouse){
+    body += ",\"demo_xy\":";
+    if(motion.valid){
+      body += "[";
+      body += String(int(motion.x*10000));
+      body += ",";
+      body += String(int(motion.y*10000));
+      body += "]";
+    }else body += "null";
+  }
   body += "}";
   sendBody(body);
 }
@@ -694,7 +704,7 @@ void gestureScopeLoop() {
     f.sdValid=d.sd_valid;
     for(int i=0;i<5;i++)f.sd[i]=d.sd[i];
     Decision result=Tune::positionOnly ? Decision() : engine.observe(f);
-    if(Tune::mode==1)demoPointer(d.position_valid && d.dsp_running && !d.clipping, f.x, f.y, nowMs);
+    if(Tune::mode==1)demoPointer(f);
     moveControl(engine.dx, engine.dy);
     if(result.id || result.pending){
       String fields;

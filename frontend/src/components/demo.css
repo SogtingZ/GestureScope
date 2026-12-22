@@ -2,7 +2,7 @@
 .demo-room h2,.demo-room h3 {margin:0 0 8px;letter-spacing:.02em}
 .demo-room p {margin:0 0 20px;color:#536876;line-height:1.7}
 .demo-room [role=alert] {color:#a2321d}
-.demo-switch,.air-art>div {display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:18px}
+.demo-switch,.air-art>div:first-child {display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:18px}
 .demo-room button {display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid #cfdae0;background:white;color:#193b48;border-radius:10px;padding:12px;cursor:pointer}
 .demo-switch button {flex:1;min-width:116px}
 .demo-room button[aria-pressed=true] {background:#086c65;color:white;border-color:#086c65}
@@ -16,3 +16,7 @@
 .demo-dial i:before {content:"";display:block;margin:6px auto;width:5px;height:23px;background:#8af6dc;border-radius:4px}
 .air-art canvas {display:block;width:100%;background:radial-gradient(#cddce1 1px,transparent 1px) 0 0/20px 20px;border:1px solid #dae6ec;border-radius:10px}
 .air-art input {vertical-align:middle;accent-color:#08796f;width:auto}
+
+.drawing-surface {position:relative}
+.pen-tip {position:absolute;transform:translate(-50%,-50%);pointer-events:none;width:18px;height:18px;border:3px solid;border-radius:50%;box-shadow:0 0 0 2px white,0 1px 5px #10263366}
+.air-art b {color:#08796f}
