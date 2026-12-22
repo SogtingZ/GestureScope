@@ -45,6 +45,10 @@ ACTION_CODES: dict[int, dict[str, Any]] = {
     10: {"id":"track_pointer", "label":"开启指针跟随"},
     11: {"id":"page_down", "label":"向下翻页 · PgDn"},
     12: {"id":"page_up", "label":"向上翻页 · PgUp"},
+    13: {"id":"volume_up", "label":"提高音量"},
+    14: {"id":"volume_down", "label":"降低音量"},
+    15: {"id":"brightness_up", "label":"提高亮度"},
+    16: {"id":"brightness_down", "label":"降低亮度"},
     7: {"id": "left_click", "label": "鼠标左键单击"},
 }
 

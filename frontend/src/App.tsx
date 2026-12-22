@@ -18,6 +18,7 @@ import {
 import { api, bootstrap, wsUrl } from './lib/api'
 import { fmtMs, sourceLabel } from './lib/format'
 import type { AIConfig, BuildState, Finding, RecordEnvelope, Scenario, ScopeState, Snapshot, TabId } from './types'
+import DemoView from './components/DemoView'
 import LiveView from './components/LiveView'
 import ExperimentView from './components/ExperimentView'
 import ReplayView from './components/ReplayView'
@@ -37,6 +38,7 @@ const IDLE_STATE: ScopeState = {
 
 const TABS: Array<{ id: TabId; label: string; sub: string; icon: typeof Activity }> = [
   { id: 'live', label: '实时观测', sub: 'Live scope', icon: Activity },
+  { id: 'demo', label: '互动演示', sub: 'Demo studio', icon: CircleDot },
   { id: 'experiments', label: '实验记录', sub: 'Trials', icon: BookOpenCheck },
   { id: 'replay', label: '离线回放', sub: 'Archive', icon: History },
   { id: 'diagnose', label: '诊断与助手', sub: 'Evidence', icon: Bot },
@@ -228,6 +230,7 @@ export default function App() {
         </header>
 
         <main className="content">
+          {tab === 'demo' && <DemoView state={state} samples={samples} events={events} />}
           {tab === 'live' && <LiveView state={state} samples={samples} events={events} findings={findings} scenarios={scenarios} onNotify={notify} />}
           {tab === 'experiments' && <ExperimentView state={state} samples={samples} events={events} trialTick={trialTick} onNotify={notify} />}
           {tab === 'replay' && <ReplayView state={state} onNotify={notify} />}

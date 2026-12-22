@@ -89,7 +89,10 @@ def test_raw_namespace_is_distinct_from_firmware_and_action_namespaces():
     assert ACTION_CODES[5]["id"] == "scroll_down"
     assert RAW_GESTURES[1]["kind"] == "rejected"
     assert len(FIRMWARE_CODES) == 9
-    assert set(ACTION_CODES) == set(range(13))
+    assert set(ACTION_CODES) == set(range(17))
+    assert [ACTION_CODES[i]["id"] for i in range(13,17)] == [
+        "volume_up", "volume_down", "brightness_up", "brightness_down"
+    ]
     assert ACTION_CODES[8]["id"] == "double_click"
 
 

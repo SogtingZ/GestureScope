@@ -1,4 +1,4 @@
-export type TabId = 'live' | 'experiments' | 'replay' | 'diagnose' | 'firmware'
+export type TabId = 'demo' | 'live' | 'experiments' | 'replay' | 'diagnose' | 'firmware'
 
 export interface RawGesture {
   raw: number

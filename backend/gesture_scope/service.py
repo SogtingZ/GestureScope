@@ -79,6 +79,9 @@ def _empty_state() -> dict[str, Any]:
     }
 
 
+DEMO_MODES = ("ppt", "mouse", "volume", "brightness", "draw", "pause")
+
+
 class ScopeService:
     def __init__(self, data_dir: str | Path, *, project_root: Path | None = None) -> None:
         self.data_dir = Path(data_dir).expanduser().resolve()
@@ -271,6 +274,17 @@ class ScopeService:
         await self._broadcast_state(force=True)
         await self.broadcast({"type": "findings", "findings": []})
         return session
+
+    async def select_demo(self, mode: str) -> None:
+        if mode not in DEMO_MODES:
+            raise ValueError("未知演示模式")
+        device = self._serial
+        if not device or self._state["firmware"]["config"].get("demo") not in DEMO_MODES:
+            raise ValueError("请连接已启用演示控制的 PPT 固件")
+        command = f"DEMO {mode}\n".encode("ascii")
+        written = await asyncio.to_thread(device.write, command)
+        if written != len(command) or self._serial is not device:
+            raise ValueError("串口连接已改变，请重试")
 
     async def connect_serial(self, port: str, baud: int = 115200) -> dict[str, Any]:
         port = port.strip()
@@ -547,6 +561,10 @@ class ScopeService:
             stream["events"] += 1
         elif kind == "heartbeat":
             stream["heartbeats"] += 1
+            if payload.get("demo") in DEMO_MODES:
+                firmware["config"]["demo"] = payload["demo"]
+            else:
+                firmware["config"].pop("demo", None)
             stream["last_heartbeat_host_ms"] = host_ms
             if isinstance(payload.get("phase"), str):
                 firmware["phase"] = ("running_no_position" if payload["phase"]=="running" and

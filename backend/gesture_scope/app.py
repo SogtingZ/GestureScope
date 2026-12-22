@@ -223,6 +223,14 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         return {"session": session, "state": svc.public_state()}
 
+    @app.post("/api/demo/{mode}")
+    async def select_demo(mode: str, svc: ScopeService = Depends(get_service)):
+        try:
+            await svc.select_demo(mode)
+        except (ValueError, OSError) as exc:
+            raise HTTPException(409, detail=str(exc)) from exc
+        return {"requested": mode}
+
     @app.post("/api/disconnect")
     async def disconnect(svc: ScopeService = Depends(get_service)) -> dict[str, Any]:
         ended = await svc.stop_source(status="finished")

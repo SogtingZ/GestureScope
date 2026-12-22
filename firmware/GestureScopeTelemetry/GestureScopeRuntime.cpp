@@ -255,6 +255,11 @@ static void sendHeartbeat(uint32_t nowMs) {
   body += String(Tune::mode);
   body += ",\"position_only\":";
   body += boolText(Tune::positionOnly);
+  if(controlEnabled() && Tune::mode==1){
+    body += ",\"demo\":\"";
+    body += demoNames[static_cast<unsigned>(demo)];
+    body += "\"";
+  }
   appendAfe(body);
   body += "}";
   sendBody(body);
@@ -456,8 +461,10 @@ static void sendSample(const TelemetryMGC3130::FrameDiagnostics &d, uint8_t rawG
 
 static void reportEvent(const String &fields, const Decision &result, uint32_t observed, uint32_t now) {
   static const char *actions[]={"none","next_page","prev_page","first_page","last_page",
-    "scroll_down","scroll_up","left_click","double_click","arm_pointer","track_pointer","page_down","page_up"};
-  dispatchControl(result.action,now);
+    "scroll_down","scroll_up","left_click","double_click","arm_pointer","track_pointer","page_down","page_up",
+    "volume_up","volume_down","brightness_up","brightness_down"};
+  const uint8_t action=mappedAction(result);
+  dispatchControl(action,now);
   String body;
   body.reserve(940);
   body += "{\"v\":1,\"type\":\"event\",\"boot_id\":\"";
@@ -476,9 +483,9 @@ static void reportEvent(const String &fields, const Decision &result, uint32_t o
   body += "\",\"reason\":\"";
   body += result.reason;
   body += "\",\"action_code\":";
-  body += String((unsigned)result.action);
+  body += String((unsigned)action);
   body += ",\"action_id\":\"";
-  body += actions[result.action];
+  body += actions[action];
   body += "\",\"mirror_only\":";
   body += boolText(!controlEnabled());
   body += "}}";
@@ -687,6 +694,7 @@ void gestureScopeLoop() {
     f.sdValid=d.sd_valid;
     for(int i=0;i<5;i++)f.sd[i]=d.sd[i];
     Decision result=Tune::positionOnly ? Decision() : engine.observe(f);
+    if(Tune::mode==1)demoPointer(d.position_valid && d.dsp_running && !d.clipping, f.x, f.y, nowMs);
     moveControl(engine.dx, engine.dy);
     if(result.id || result.pending){
       String fields;

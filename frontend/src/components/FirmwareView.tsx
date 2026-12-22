@@ -174,7 +174,7 @@ export default function FirmwareView({ state, build, onNotify }: Props) {
       <section className="panel launch">
         <h2>快速烧录 · Nano ESP32</h2>
         <p>① 纯观测同时采集 XYZ 和手势。仅位置与持续定位用于对照。校准联合和 PPT 在启动时临时匹配 AFE，烧录前移开手和金属物，保持空场。选择模式创建新副本，原草图和旧副本都保留。已修改当前草图时，直接从第 ② 步开始。</p>
-        <div>{[['calibrate','校准联合 · 推荐'],['observe','纯观测 · 原配置'],['position','仅位置 · 对照'],['continuous','持续定位 · 对照'],['ppt','PPT · 校准后四向翻页'],['mouse','鼠标 · 跟随与点击'],['project','回到项目原稿']].map(([id,label])=><button key={id} disabled={busy||dirty||!!activeBuild} className="btn" onClick={()=>void preset(id)}>{label}</button>)}</div>
+        <div>{[['calibrate','校准联合 · 推荐'],['observe','纯观测 · 原配置'],['position','仅位置 · 对照'],['continuous','持续定位 · 对照'],['ppt','PPT · 多模式演示'],['mouse','鼠标 · 跟随与点击'],['project','回到项目原稿']].map(([id,label])=><button key={id} disabled={busy||dirty||!!activeBuild} className="btn" onClick={()=>void preset(id)}>{label}</button>)}</div>
         <p>当前目录　<code>{status?.sketch_path || '读取中'}</code></p>
         <p>② 确认端口，手离开感应区，关闭 IDE 串口监视器。PPT 和鼠标副本烧录后会实际操作电脑。</p>
         <div><select aria-label="快速烧录端口" value={ports.some(p=>p.port===port)?port:''} onChange={e=>setPort(e.target.value)}>

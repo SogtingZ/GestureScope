@@ -1,0 +1,18 @@
+.demo-room {padding:clamp(14px,3vw,36px);background:#f5f8fa;color:#152e3b;border-radius:18px}
+.demo-room h2,.demo-room h3 {margin:0 0 8px;letter-spacing:.02em}
+.demo-room p {margin:0 0 20px;color:#536876;line-height:1.7}
+.demo-room [role=alert] {color:#a2321d}
+.demo-switch,.air-art>div {display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:18px}
+.demo-room button {display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid #cfdae0;background:white;color:#193b48;border-radius:10px;padding:12px;cursor:pointer}
+.demo-switch button {flex:1;min-width:116px}
+.demo-room button[aria-pressed=true] {background:#086c65;color:white;border-color:#086c65}
+.demo-room button:disabled {opacity:.65;cursor:default}
+.demo-room article {background:white;border:1px solid #dbe4ea;border-radius:16px;padding:24px}
+.demo-stage {display:grid;justify-items:center;gap:15px;background:radial-gradient(ellipse at center,#17484c,#102633);color:#e5fffb;border-radius:12px;padding:42px 14px}
+.demo-stage strong {font-size:25px}
+.demo-stage small {color:#b2ccce}
+.demo-dial {position:relative;display:grid;place-items:center;width:188px;height:188px;border-radius:50%;border:2px dashed #609798;box-shadow:inset 0 0 0 14px #193b44,inset 0 0 0 15px #41656b;color:#79e3ca}
+.demo-dial i {position:absolute;inset:0;transition:transform .25s}
+.demo-dial i:before {content:"";display:block;margin:6px auto;width:5px;height:23px;background:#8af6dc;border-radius:4px}
+.air-art canvas {display:block;width:100%;background:radial-gradient(#cddce1 1px,transparent 1px) 0 0/20px 20px;border:1px solid #dae6ec;border-radius:10px}
+.air-art input {vertical-align:middle;accent-color:#08796f;width:auto}
