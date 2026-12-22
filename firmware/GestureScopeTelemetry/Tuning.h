@@ -16,8 +16,12 @@ constexpr bool afeAutoTune = false; // Empty-field calibration preset only; RAM 
 constexpr uint32_t i2cClock = 400000; // GestIC supports 400 kHz; use 100000 on long/noisy wiring.
 constexpr int afeMatch[5] = {-1,-1,-1,-1,-1}; // S,W,N,E,C; -1 keeps module settings, 0..255 RAM-only.
 constexpr bool pptVertical = true; // Down = next slide, up = previous.
-constexpr bool pptChipFallback = true; // Clean chip result may page when position drops out.
-constexpr uint32_t pptCooldownMs = 850;
+constexpr bool pptChipFallback = false; // Clean chip result may page when position drops out.
+constexpr uint32_t pptCooldownMs = 1000;
+constexpr uint32_t pptRearmMs = 350;
+constexpr bool pptSwapAxes = false; // Change only after two labeled axis tests.
+constexpr bool pptInvertX = false;
+constexpr bool pptInvertY = false;
 constexpr int pptTravel = 10000; // Smaller than generic motion threshold.
 constexpr float positionAlpha = 0.55f; // EMA used only for display of consecutive valid XYZ.
 constexpr bool touchEnabled = true; // 沿用组员实测设置

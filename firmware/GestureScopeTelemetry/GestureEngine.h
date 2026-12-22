@@ -34,6 +34,9 @@ class GestureEngine {
   int hx=0,hy=0,hz=0,sx=0,sy=0,px=0,py=0,mouseX=0,mouseY=0;
   int path=0;
   bool pptLatched=false;
+  uint8_t pptPending=0;
+  uint32_t pptPendingAt=0,pptRestSince=0;
+  int pptRestX=0,pptRestY=0;
   struct ElectrodePoint {uint32_t t;float x,y,w,e,s,n;};
   ElectrodePoint electrodeHistory[128];
   unsigned electrodeHead=0,electrodeCount=0;
@@ -84,13 +87,20 @@ class GestureEngine {
   static bool pptDirection(uint8_t raw){
     return raw==2||raw==3||(Tune::pptVertical&&(raw==4||raw==5));
   }
+  static uint8_t logicalPptDirection(uint8_t raw){
+    if(Tune::pptSwapAxes){if(raw==2)raw=4;else if(raw==3)raw=5;else if(raw==4)raw=2;else if(raw==5)raw=3;}
+    if(Tune::pptInvertX && (raw==2||raw==3))raw=raw==2?3:2;
+    if(Tune::pptInvertY && (raw==4||raw==5))raw=raw==4?5:4;
+    return raw;
+  }
   static uint8_t pptAction(uint8_t raw){return raw==2||raw==5 ? 1:2;}
   Decision page(uint8_t raw,const char *reason,uint32_t now){
     if(!pptDirection(raw))return Decision(direction(raw),"conflict","mode_filter");
     if(acted && now-lastAction<Tune::pptCooldownMs)
       return Decision(direction(raw),"cooldown_blocked","action_spacing");
-    pptLatched=true;acted=true;lastAction=now;
-    count=0;
+    pptLatched=true;acted=true;lastAction=now;pptRestSince=now;pptRestX=px;pptRestY=py;
+    pptPending=0;count=0; tracking=false; electrodeCount=0;
+    raw=logicalPptDirection(raw);
     return Decision(direction(raw),"recognized",reason,pptAction(raw));
   }
   // Sliding history avoids erasing the start of a swipe at a fixed window boundary.
@@ -179,7 +189,7 @@ class GestureEngine {
       bool cancelled=waitingPad!=0;
       waitingPad=0; leave();
       // Preserve what the chip reported. Quality controls output, never the raw label.
-      electrodeCount=0;
+      electrodeCount=0;pptPending=0;
       if(cancelled || newGesture || edge){
         const char *candidate=doubles?"double_tap":taps?"tap":
           newGesture?(f.raw<=7?direction(f.raw):"unknown"):(edge&31)?"touch":"tap_cancelled";
@@ -188,8 +198,13 @@ class GestureEngine {
       return Decision();
     }
     if(tracking && now-lastPoint>=Tune::leaveMs)leave();
-    if(!f.valid && !f.progress && !f.raw && now-lastPoint>=Tune::leaveMs)pptLatched=false;
-    if(pptLatched && !f.raw && !f.progress && now-lastAction>=Tune::pptCooldownMs)pptLatched=false;
+    if(Tune::mode==1 && pptLatched){
+      bool moving=f.raw||f.progress||(f.valid&&(mag(f.x-pptRestX)>1800||mag(f.y-pptRestY)>1800));
+      if(moving){pptRestSince=now;pptRestX=f.x;pptRestY=f.y;}
+      if(!moving && now-lastAction>=Tune::pptCooldownMs && now-pptRestSince>=Tune::pptRearmMs){
+        pptLatched=false;count=0;tracking=false;electrodeCount=0;
+      }
+    }
     const bool gap=lost || !tracking || now-lastPoint>Tune::maxGapMs;
     const bool multiple=contact && (contact & (contact-1));
     if(!multiple || !f.valid || gap)overlap=false;
@@ -238,22 +253,29 @@ class GestureEngine {
     const uint8_t geometric = tracking && now-lastPoint<=Tune::maxGapMs ? stroke() : 0;
     if(Tune::mode==1){
       if(pptLatched)return Decision();
+      // A pure geometric swing at the chip's coordinate limits can look like repeated swipes.
+      // Require independent SD evidence for a path-only turn and wait for hand exit.
+      if(f.valid && geometric && electrode==geometric && pptDirection(geometric)){
+        pptPending=geometric;pptPendingAt=now;
+      }
+      if(geometric && electrode && geometric!=electrode)pptPending=0;
       if(newGesture){
+        pptPending=0;
         if(f.raw==1){
-          if(pptDirection(geometric))return page(geometric,"ppt_path_recovery",now);
-          if(pptDirection(electrode) && !f.clipped){electrodeCount=0;return page(electrode,"ppt_sd_recovery",now);}
+          if(pptDirection(geometric) && electrode==geometric)return page(geometric,"ppt_path_recovery",now);
           return Decision("garbage","ignored_garbage","garbage_model");
         }
         if(!pptDirection(f.raw))return Decision(direction(f.raw),"conflict","mode_filter");
-        if(geometric && geometric!=f.raw)return Decision(direction(f.raw),"conflict","opposite_path");
+        if((geometric && geometric!=f.raw)||(electrode && electrode!=f.raw))
+          return Decision(direction(f.raw),"conflict","opposite_path");
         if(geometric==f.raw)return page(f.raw,"ppt_confirmed",now);
-        if(!geometric && electrode==f.raw && !f.clipped){electrodeCount=0;return page(f.raw,"ppt_sd",now);}
+        if(electrode==f.raw && !f.clipped)return page(f.raw,"ppt_sd",now);
         if(Tune::pptChipFallback)return page(f.raw,"ppt_chip",now);
         return Decision(direction(f.raw),"conflict","missing_path");
       }
-      // Clean sustained motion can independently confirm a page turn. Cooldown prevents duplicates.
-      if(!f.raw && !f.progress && !f.touch && pptDirection(geometric))
-        return page(geometric,"ppt_path",now);
+      if(pptPending && now-pptPendingAt>700)pptPending=0;
+      if(!f.valid && !f.raw && !f.progress && pptPending && now-lastPoint>=150)
+        return page(pptPending,"ppt_path",now);
       return Decision();
     }
     if(Tune::multi && !multiDone && !following() && !waitingPad && overlap && now-multiStart>=Tune::multiMs &&

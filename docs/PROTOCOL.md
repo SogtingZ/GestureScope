@@ -216,3 +216,7 @@ hello.config 增加 approach_enabled 和 position_only，心跳补报 position_o
 ## 0.3.4
 
 0x91 可包含 CIC、SD，两字段各为五路 float32，顺序 S/W/N/E/C；固件以 JSON 数组 cic、sd 发送，缺失或不合法时为 null。filtered_xyz 是单独的 EMA 显示值，原始 xyz 和 position_valid 不被覆盖。心跳增加 afe_applied 列表，-1 表示未知/原值未读取。PPT 动作可依据芯片、XYZ 或 SD；reason 区分来源。原始 gesture_code 从芯片读取，拒识补判仍保留原始码。
+
+## 0.3.5
+
+PPT 预设的 AFE 匹配覆盖所有偏离空场中点的通道，并在最佳候选附近细调。翻页不再默认信任单独芯片方向；独立轨迹翻页需要 XYZ 与 SD 双重确认并等待离场。X/Y 接近量程边界的点仍记录原始有效标志，但不参与 PPT 轨迹确认。方向交换与反向参数供明确标注的轴向校准使用。

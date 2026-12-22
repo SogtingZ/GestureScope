@@ -23,7 +23,7 @@
 #include "TelemetryMGC3130.h"
 
 #ifndef GESTURE_SCOPE_FIRMWARE_VERSION
-#define GESTURE_SCOPE_FIRMWARE_VERSION "0.3.4"
+#define GESTURE_SCOPE_FIRMWARE_VERSION "0.3.5"
 #endif
 #ifndef GESTURE_SCOPE_BUILD_ID
 #define GESTURE_SCOPE_BUILD_ID "0000000000000000"
@@ -543,9 +543,10 @@ static bool tuneAfeEmptyField(uint32_t now){
   }
   bool restore=false;
   for(int channel=0;channel<5 && !restore;channel++){
-    if(before[channel]>10000 && before[channel]<55000)continue;
+    if(!collectCic(before)){restore=true;break;}
+    if(afeDistance(before[channel])<4000)continue;
     int best=original[channel];float bestScore=afeDistance(before[channel]);
-    const int offsets[]={-64,-32,-16,16,32,64};
+    const int offsets[]={-128,-96,-64,-32,-16,16,32,64,96,128};
     for(int delta:offsets){
       int candidate=original[channel]+delta;
       if(candidate<0||candidate>255)continue;
@@ -554,7 +555,20 @@ static bool tuneAfeEmptyField(uint32_t now){
       float current[5];
       if(!collectCic(current)){restore=true;break;}
       float score=afeDistance(current[channel]);
-      if(score+1000<bestScore){best=candidate;bestScore=score;}
+      if(score+500<bestScore){best=candidate;bestScore=score;}
+    }
+    if(!restore){
+      int coarse=best;
+      const int refine[]={-8,8,-4,4};
+      for(int delta: refine){
+        int candidate=coarse+delta;
+        if(candidate<0||candidate>255)continue;
+        if(sensor.setSignalMatching(channel,uint8_t(candidate))!=0){restore=true;break;}
+        delay(40);float current[5];
+        if(!collectCic(current)){restore=true;break;}
+        float score=afeDistance(current[channel]);
+        if(score+300<bestScore){best=candidate;bestScore=score;}
+      }
     }
     if(!restore && sensor.setSignalMatching(channel,uint8_t(best))!=0)restore=true;
     if(!restore){
@@ -661,6 +675,11 @@ void gestureScopeLoop() {
     updatePositionFilter(d,nowMs);
     // Rail samples during clipping are still logged as chip-valid, but are unsuitable for movement.
     bool usablePosition=d.position_valid && filterReady;
+    // Boundary runs are frequently unstable with a damaged/mismatched electrode.
+    if(Tune::mode==1 && usablePosition){
+      int x=sensor.getPositionX(),y=sensor.getPositionY();
+      if(x<=128||x>=65407||y<=128||y>=65407)usablePosition=false;
+    }
     Observation f={nowMs,rawGesture,touch,usablePosition,d.dsp_running,d.clipping,progress,
                    sensor.getPositionX(),sensor.getPositionY(),sensor.getPositionZ()};
     f.sdValid=d.sd_valid;

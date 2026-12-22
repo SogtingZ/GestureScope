@@ -308,11 +308,11 @@ def diagnose_records(
                     " / ".join(quiet)+" 的变化范围远小于其他电极。需用定向移动对照接线、电极耦合和 AFE 匹配。",
                     [{"kind":"electrode","label":"CIC 峰峰值 S/W/N/E/C","value":[round(v,2) for v in ranges]}],
                     ["手离场后记录空场 CIC，分别沿南北、西东方向移动，比较对侧电极。","检查对应电极的连接和周围导体；空场匹配试验只在保持静止和无遮挡时进行。"]))
-    rail=[f for r,f in samples if f.get("clipping") and f.get("position_valid") and isinstance(f.get("xyz"),list)
-          and any(v in (0,65535) for v in f["xyz"])]
+    rail=[f for r,f in samples if f.get("position_valid") and isinstance(f.get("xyz"),list)
+          and any(isinstance(v,(int,float)) and (v<=128 or v>=65407) for v in f["xyz"])]
     if len(rail)>=5:
         findings.append(_finding("POSITION_RAIL","warning","有效坐标频繁达到边界",
-            f"{len(rail)} 帧同时削顶且至少一轴达到量程边界。平滑坐标和轨迹判定将跳过这些帧。",
+            f"{len(rail)} 帧至少一轴接近量程边界。PPT 模式不会以接近 X/Y 边界的坐标确认轨迹。",
             [{"kind":"position","label":"边界样本数","value":len(rail)}],
             ["检查电极响应与空场校准，比较同一路径的芯片原始坐标。"]))
     # Flags from raw samples.

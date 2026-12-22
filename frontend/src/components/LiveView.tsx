@@ -278,7 +278,7 @@ export default function LiveView({ state, samples, events, findings, scenarios, 
   const problem=failed || (recent.length>0 && !valid) || !!recent.at(-1)?.frame?.clipping
   const xyz=latest?.frame?.position_valid ? latest.frame.xyz : null
   const filtered=latest?.frame?.filtered_xyz
-  const railCount=recent.filter(r=>r.frame?.position_valid&&r.frame.clipping&&r.frame.xyz?.some(x=>x===0||x===65535)).length
+  const railCount=recent.filter(r=>r.frame?.position_valid&&r.frame.xyz?.some(x=>x<=128||x>=65407)).length
   const sdRows=recent.filter(r=>Array.isArray(r.frame?.sd) && r.frame.sd.length===5)
   const cicRows=recent.filter(r=>Array.isArray(r.frame?.cic) && r.frame.cic.length===5)
   const signalRows=sdRows.length?sdRows:cicRows
@@ -326,7 +326,7 @@ export default function LiveView({ state, samples, events, findings, scenarios, 
         <div><strong>{failed?'初始化失败 · '+failed.step:recent.length?'定位检查 · 最近 '+recent.length+' 帧':'等待传感器数据'}</strong>
         <span>含 XYZ 字段 {field}　有效 {valid}　削顶 {clipped}　探测请求 / 失败 {String(state.stream.latest_stats.probes??'—')} / {String(state.stream.latest_stats.probe_errors??'—')}</span>
         {chipEvents.length>0 && <p>最近 {chipEvents.length} 条原始码 1–7　同帧 XYZ {paired}　芯片拒识 {garbage}（{(100*garbage/chipEvents.length).toFixed(1)}%）　轨迹补判候选 {guesses}</p>}
-        <p>板上模式 {modeLabel} · 本窗口 HID 动作请求 {outputCount} · 削顶且坐标到边界 {railCount} / {recent.length}</p>
+        <p>板上模式 {modeLabel} · 本窗口 HID 动作请求 {outputCount} · 坐标接近边界 {railCount} / {recent.length}</p>
         {stats.clipped_frames!=null && <p>本次开机累计　匹配 {String(stats.matched_frames)} 帧　有效定位 {String(stats.valid_frames)} 帧　削顶 {String(stats.clipped_frames)} 帧</p>}
         {near && latestEvent && <p>上次事件无同帧定位 · 事件前 {Number(latestEvent.frame?.t_ms)-Number(near.frame?.t_ms)} ms 的实测 XYZ　{near.frame?.xyz?.join(' / ')}（历史点）</p>}
         {direction && problem && <p>最近划动或画圈原始码　{direction.frame?.gesture_code} · {semanticsOf(direction).raw_gesture?.label} · {fmtMs(direction.host_ms)}　{outputNote(direction)}</p>}
