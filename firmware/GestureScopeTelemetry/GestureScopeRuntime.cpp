@@ -23,7 +23,7 @@
 #include "TelemetryMGC3130.h"
 
 #ifndef GESTURE_SCOPE_FIRMWARE_VERSION
-#define GESTURE_SCOPE_FIRMWARE_VERSION "0.3.5"
+#define GESTURE_SCOPE_FIRMWARE_VERSION "0.3.6"
 #endif
 #ifndef GESTURE_SCOPE_BUILD_ID
 #define GESTURE_SCOPE_BUILD_ID "0000000000000000"
@@ -156,7 +156,7 @@ static void sendHello() {
   body += ",\"airwheel_enabled\":false,\"gestures_enabled\":";
   body += boolText(!Tune::positionOnly);
   body += ",\"touch_enabled\":";
-  body += boolText(!Tune::positionOnly && Tune::mode!=1 && Tune::touchEnabled);
+  body += boolText(!Tune::positionOnly && Tune::touchEnabled);
   body += ",\"approach_enabled\":";
   body += boolText(Tune::approach);
   body += ",\"position_only\":";
@@ -326,10 +326,11 @@ static bool filterReady=false;
 static float smooth[3]={};
 static uint32_t lastFilterTime=0;
 static void updatePositionFilter(const TelemetryMGC3130::FrameDiagnostics &d,uint32_t now){
-  if(!d.position_valid){filterReady=false;return;}
+  if(!d.position_valid || !d.dsp_running || d.clipping){filterReady=false;return;}
   int xyz[3]={sensor.getPositionX(),sensor.getPositionY(),sensor.getPositionZ()};
-  bool rail=d.clipping && (xyz[0]==0||xyz[0]==65535||xyz[1]==0||xyz[1]==65535||xyz[2]==0||xyz[2]==65535);
-  if(rail){filterReady=false;return;}
+  if(xyz[0]<=128||xyz[0]>=65407||xyz[1]<=128||xyz[1]>=65407){
+    filterReady=false;return;
+  }
   for(int i=0;i<3;i++){
     if(!filterReady||now-lastFilterTime>Tune::maxGapMs)smooth[i]=xyz[i];
     else smooth[i]+=Tune::positionAlpha*(xyz[i]-smooth[i]);
@@ -544,7 +545,7 @@ static bool tuneAfeEmptyField(uint32_t now){
   bool restore=false;
   for(int channel=0;channel<5 && !restore;channel++){
     if(!collectCic(before)){restore=true;break;}
-    if(afeDistance(before[channel])<4000)continue;
+    if(afeDistance(before[channel])<1200)continue;
     int best=original[channel];float bestScore=afeDistance(before[channel]);
     const int offsets[]={-128,-96,-64,-32,-16,16,32,64,96,128};
     for(int delta:offsets){
@@ -559,15 +560,15 @@ static bool tuneAfeEmptyField(uint32_t now){
     }
     if(!restore){
       int coarse=best;
-      const int refine[]={-8,8,-4,4};
+      const int refine[]={-8,8,-4,4,-2,2,-1,1};
       for(int delta: refine){
-        int candidate=coarse+delta;
+        int candidate=(delta>=-2 && delta<=2?best:coarse)+delta;
         if(candidate<0||candidate>255)continue;
         if(sensor.setSignalMatching(channel,uint8_t(candidate))!=0){restore=true;break;}
         delay(40);float current[5];
         if(!collectCic(current)){restore=true;break;}
         float score=afeDistance(current[channel]);
-        if(score+300<bestScore){best=candidate;bestScore=score;}
+        if(score+120<bestScore){best=candidate;bestScore=score;}
       }
     }
     if(!restore && sensor.setSignalMatching(channel,uint8_t(best))!=0)restore=true;
@@ -625,8 +626,8 @@ void gestureScopeSetup() {
   if(configureWithRetry("airwheel_off",noOperationAirwheelDisable,nowMs) ||
      configureWithRetry(Tune::positionOnly?"gestures_off":"gestures_on",
        [](){return Tune::positionOnly?sensor.disableGestures():noOperationGestureEnable();},nowMs) ||
-     configureWithRetry(Tune::positionOnly||Tune::mode==1||!Tune::touchEnabled?"touch_off":"touch_on",
-       [](){return Tune::positionOnly||Tune::mode==1||!Tune::touchEnabled?sensor.disableTouchDetection():noOperationTouchEnable();},nowMs) ||
+     configureWithRetry(Tune::positionOnly||!Tune::touchEnabled?"touch_off":"touch_on",
+       [](){return Tune::positionOnly||!Tune::touchEnabled?sensor.disableTouchDetection():noOperationTouchEnable();},nowMs) ||
      configureWithRetry(Tune::approach?"approach_on":"approach_off",
        [](){return Tune::approach?sensor.enableApproachDetection():sensor.disableApproachDetection();},nowMs) ||
      configureWithRetry("data_output_enable",[](){return sensor.enableDataOutput();},nowMs) ||
@@ -674,12 +675,7 @@ void gestureScopeLoop() {
     const bool progress = (d.gesture_word & 0x80000000UL) != 0;
     updatePositionFilter(d,nowMs);
     // Rail samples during clipping are still logged as chip-valid, but are unsuitable for movement.
-    bool usablePosition=d.position_valid && filterReady;
-    // Boundary runs are frequently unstable with a damaged/mismatched electrode.
-    if(Tune::mode==1 && usablePosition){
-      int x=sensor.getPositionX(),y=sensor.getPositionY();
-      if(x<=128||x>=65407||y<=128||y>=65407)usablePosition=false;
-    }
+    const bool usablePosition=d.position_valid && (!GESTURE_SCOPE_HID || Tune::mode==1 || filterReady);
     Observation f={nowMs,rawGesture,touch,usablePosition,d.dsp_running,d.clipping,progress,
                    sensor.getPositionX(),sensor.getPositionY(),sensor.getPositionZ()};
     f.sdValid=d.sd_valid;

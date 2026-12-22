@@ -42,4 +42,20 @@ int main(){
     f.sdValid=true;f.sd[0]=float(60-11*i);
     assert(!bad.observe(f).action);
   }
+
+  GestureEngine rail,reverse,pinned;
+  for(int i=0;i<4;i++){
+    auto f=sample(30*i,i==3?2:0);
+    f.valid=true;f.x=12000+i*3000;f.y=65533;
+    assert(rail.observe(f).action==(i==3?1:0));
+    f.x=40000-i*3000;
+    assert(!reverse.observe(f).action);
+    f.x=65533;
+    assert(!pinned.observe(f).action);
+  }
+  auto tap=sample(180);tap.touch=32;
+  auto t=rail.observe(tap);
+  assert(!t.action && !strcmp(t.id,"tap"));
+  auto circle=rail.observe(sample(240,6));
+  assert(!circle.action && !strcmp(circle.id,"circle_cw"));
 }

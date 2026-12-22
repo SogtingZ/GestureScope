@@ -144,7 +144,7 @@ function GestureBadge({latest, event, state}:{latest:RecordEnvelope|null;event:R
   const Icon = icons[id??''] ?? AudioLines
   const f=latest?.frame
   const status=!live(state)?'等待连接':f?.tap_pending && (latest?.host_ms??0)>(event?.host_ms??0)?'等待第二击':progress(latest??undefined)?'正在识别':f?.pointer_active?'指针跟随中':'监听中'
-  const reason:Record<string,string>={ppt_confirmed:'方向和轨迹一致',ppt_chip:'芯片方向 · 无有效轨迹',ppt_path:'独立轨迹翻页',ppt_path_recovery:'芯片拒识 · 轨迹补判',ppt_sd_recovery:'芯片拒识 · 电极补判',ppt_sd:'电极方向确认',electrode_confirmed:'电极方向确认',electrode_path:'电极独立候选',missing_path:'轨迹不足，未执行',mode_filter:'当前模式已过滤',recovering:'等待信号恢复',chip:'芯片手势',chip_double:'芯片双击',two_taps:'同电极两次轻击',tap_confirmed:'单击窗口结束',demo:'模拟序列',opposite_path:'方向与轨迹冲突',touch_priority:'触摸优先',pointer_active:'跟随中，暂停翻页',clipping:'信号削顶',dsp_off:'DSP 未运行',path_fallback:'轨迹补判',electrode_overlap:'多电极重叠',action_spacing:'冷却期内',stable_xyz:'三轴稳定',position_dwell:'持续有效定位',no_click_on_contact:'仅接触',late_double:'迟到的双击',garbage_model:'芯片拒识'}
+  const reason:Record<string,string>={ppt_short:'芯片与短轨迹一致',ppt_preview:'PPT 模式仅显示，不发送按键',ppt_confirmed:'方向和轨迹一致',ppt_chip:'芯片方向 · 无有效轨迹',ppt_path:'独立轨迹翻页',ppt_path_recovery:'芯片拒识 · 轨迹补判',ppt_sd_recovery:'芯片拒识 · 电极补判',ppt_sd:'电极方向确认',electrode_confirmed:'电极方向确认',electrode_path:'电极独立候选',missing_path:'轨迹不足，未执行',mode_filter:'当前模式已过滤',recovering:'等待信号恢复',chip:'芯片手势',chip_double:'芯片双击',two_taps:'同电极两次轻击',tap_confirmed:'单击窗口结束',demo:'模拟序列',opposite_path:'方向与轨迹冲突',touch_priority:'触摸优先',pointer_active:'跟随中，暂停翻页',clipping:'信号削顶',dsp_off:'DSP 未运行',path_fallback:'轨迹补判',electrode_overlap:'多电极重叠',action_spacing:'冷却期内',stable_xyz:'三轴稳定',position_dwell:'持续有效定位',no_click_on_contact:'仅接触',late_double:'迟到的双击',garbage_model:'芯片拒识'}
   return <article className="panel result-panel">
     <div className="panel-heading"><h2>手势识别</h2><span className={'listen'+(live(state)?' on':'')}>{status}</span></div>
     <div className="result-core" key={event?.host_ms??0}>
@@ -198,6 +198,7 @@ function EventFeed({ events }: { events: RecordEnvelope[] }) {
 
 export default function LiveView({ state, samples, events, findings, scenarios, onNotify }: Props) {
   const [mode,setMode]=useState(state.source==='serial'?'usb':'sim')
+  const [smooth,setSmooth]=useState(false)
   const [spatial,setSpatial]=useState(true)
   const [scenario, setScenario] = useState('healthy')
   const [ports, setPorts] = useState<PortInfo[]>([])
@@ -278,6 +279,13 @@ export default function LiveView({ state, samples, events, findings, scenarios, 
   const problem=failed || (recent.length>0 && !valid) || !!recent.at(-1)?.frame?.clipping
   const xyz=latest?.frame?.position_valid ? latest.frame.xyz : null
   const filtered=latest?.frame?.filtered_xyz
+  const useFiltered=smooth && filtered!==undefined
+  const plotRows=useMemo(()=>useFiltered?data.map(row=>{
+    const f=row.frame
+    if(!f)return row
+    const point=f.filtered_xyz??null
+    return {...row,frame:{...f,xyz:point,position_valid:!!point && !!f.position_valid}}
+  }):data,[data,useFiltered])
   const railCount=recent.filter(r=>r.frame?.position_valid&&r.frame.xyz?.some(x=>x<=128||x>=65407)).length
   const sdRows=recent.filter(r=>Array.isArray(r.frame?.sd) && r.frame.sd.length===5)
   const cicRows=recent.filter(r=>Array.isArray(r.frame?.cic) && r.frame.cic.length===5)
@@ -345,10 +353,10 @@ export default function LiveView({ state, samples, events, findings, scenarios, 
               <button aria-pressed={!spatial} onClick={()=>setSpatial(false)}>XY 平面</button>
             </div>
           </div>
-          {spatial ? <Field rows={data} active={live(state)}/> : <XYPlot samples={data}/>}
-          {latest?.frame?.filtered_xyz!==undefined && <p className="muted-small" style={{padding:'0 16px'}}>EMA 平滑坐标 {filtered?.join(' / ')??'—（无合格样本）'} · 主图保留芯片原始有效位置</p>}
+          {spatial ? <Field rows={plotRows} active={live(state)}/> : <XYPlot samples={plotRows}/>}
+          {latest?.frame?.filtered_xyz!==undefined && <p className="muted-small" style={{padding:'0 16px'}}><button aria-pressed={smooth} onClick={()=>setSmooth(!smooth)}>{smooth?'切换原始':'切换平滑'}</button>　{smooth?'平滑轨迹 · 原始 XYZ '+(xyz?.join(' / ')??'—'):'原始轨迹 · 平滑 XYZ '+(filtered?.join(' / ')??'—')} {xyz?.slice(0,2).some(v=>v<=128||v>=65407)?' · 坐标触边，注意定位质量':''}</p>}
           <div className="coordinates">
-            {['X','Y','Z'].map((k,i)=><div key={k}><span>{k}</span><strong>{xyz?.[i]??'—'}</strong></div>)}
+            {['X','Y','Z'].map((k,i)=><div key={k}><span>{k}</span><strong>{(useFiltered?filtered:xyz)?.[i]??'—'}</strong></div>)}
           </div>
         </article>
         <GestureBadge latest={latest} event={latestEvent} state={state}/>

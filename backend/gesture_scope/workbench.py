@@ -49,6 +49,7 @@ def preset(project: Path, data: Path, mode: str):
         text = text.replace(a,b)
     if mode in ("continuous","calibrate","ppt"):
         text=text.replace("constexpr bool approach = true;","constexpr bool approach = false;")
+    if mode=="continuous":
         text=text.replace("constexpr bool touchEnabled = true;","constexpr bool touchEnabled = false;")
     if mode in ("calibrate","ppt"):
         text=text.replace("constexpr bool afeAutoTune = false;","constexpr bool afeAutoTune = true;")

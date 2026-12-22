@@ -97,7 +97,7 @@ int TelemetryMGC3130::readSignalMatching(uint8_t electrode){
 static uint8_t electrodeMaskHigh(){
   return (Tune::electrodeTelemetry?0x10:0) | (Tune::cicTelemetry?0x08:0);
 }
-static uint8_t dataMaskLow(){return Tune::mode==1?0x13:0x1E;}
+static uint8_t dataMaskLow(){return Tune::mode==1?0x17:0x1E;}
 void TelemetryMGC3130::requestSnapshot(){
   // One-shot 0x91 only when the usual change-driven stream goes quiet.
   const uint8_t cmd[12]={0xA2,0,0,0,dataMaskLow(),electrodeMaskHigh(),0,0,0x3F,0x18,0,0};
@@ -176,7 +176,7 @@ int8_t TelemetryMGC3130::disableAirWheel(void) {
   return configureRuntime(buf, sizeof(buf));
 }
 int8_t TelemetryMGC3130::enableGestures(void) {
-  const uint8_t buf[] = {0x85, 0x00, 0x00, 0x00, uint8_t(Tune::mode==1?(Tune::pptVertical?0x1F:0x07):0x7F), 0x00, 0x00, 0x00, 0x7F, 0x00, 0x00, 0x00};
+  const uint8_t buf[] = {0x85, 0x00, 0x00, 0x00, uint8_t(Tune::mode==1?(Tune::pptVertical?0x7F:0x67):0x7F), 0x00, 0x00, 0x00, 0x7F, 0x00, 0x00, 0x00};
   return configureRuntime(buf, sizeof(buf));
 }
 int8_t TelemetryMGC3130::disableGestures(void) {

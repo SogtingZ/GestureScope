@@ -149,7 +149,39 @@ class GestureEngine {
     history[(head+count)%capacity]={f.now,f.x,f.y};
     ++count;
   }
+  static bool interior(int v){return v>128 && v<65407;}
+  uint8_t recentSD=0;
+  uint32_t sdTime=0;
+  // Only corroborate an explicit chip flick. A pinned perpendicular
+  // channel cannot contribute travel. Never infer motion on a pinned axis.
+  bool shortStroke(uint8_t raw) const {
+    const bool horizontal=raw<=3;
+    int previous=0,other=0,total=0,cross=0;
+    unsigned points=0;
+    for(unsigned j=0;j<count;j++){
+      const Point &p=history[(head+count-1-j)%capacity];
+      if(lastPoint-p.time>420)break;
+      int a=horizontal?p.x:p.y,b=horizontal?p.y:p.x;
+      if(!interior(a))break;
+      if(points){
+        total+=mag(a-previous);
+        cross+=mag(b-other);
+      }
+      previous=a;other=b;
+      if(++points<4 || lastPoint-p.time<80)continue;
+      int delta=(horizontal?px:py)-a;
+      if(raw==3||raw==5)delta=-delta;
+      if(delta>=7000 && delta>=2*cross && 10*delta>=8*total)return true;
+    }
+    return false;
+  }
   uint8_t stroke() const {
+    if(Tune::mode==1){
+      for(unsigned j=0;j<count;j++){
+        const auto &p=history[(head+j)%capacity];
+        if(!interior(p.x)||!interior(p.y))return 0;
+      }
+    }
     const int x=px-sx, y=py-sy;
     const int ax=mag(x),ay=mag(y), major=ax>ay?ax:ay, minor=ax>ay?ay:ax;
     const uint32_t span=lastPoint-swipeStart;
@@ -189,7 +221,7 @@ class GestureEngine {
       bool cancelled=waitingPad!=0;
       waitingPad=0; leave();
       // Preserve what the chip reported. Quality controls output, never the raw label.
-      electrodeCount=0;pptPending=0;
+      electrodeCount=0;pptPending=0;recentSD=0;
       if(cancelled || newGesture || edge){
         const char *candidate=doubles?"double_tap":taps?"tap":
           newGesture?(f.raw<=7?direction(f.raw):"unknown"):(edge&31)?"touch":"tap_cancelled";
@@ -252,7 +284,15 @@ class GestureEngine {
     }
     const uint8_t geometric = tracking && now-lastPoint<=Tune::maxGapMs ? stroke() : 0;
     if(Tune::mode==1){
-      if(pptLatched)return Decision();
+      if(f.touch || (f.raw>=6 && f.raw<=7)){
+        recentSD=pptPending=electrodeCount=count=0;tracking=false;
+        if(doubles||taps)return Decision(doubles?"double_tap":"tap","recognized","ppt_preview");
+        if(newGesture && f.raw>=6)return Decision(direction(f.raw),"recognized","ppt_preview");
+        return Decision();
+      }
+      if(pptLatched){recentSD=0;return Decision();}
+      if(electrode){recentSD=electrode;sdTime=now;}
+      if(now-sdTime>180)recentSD=0;
       // A pure geometric swing at the chip's coordinate limits can look like repeated swipes.
       // Require independent SD evidence for a path-only turn and wait for hand exit.
       if(f.valid && geometric && electrode==geometric && pptDirection(geometric)){
@@ -266,10 +306,12 @@ class GestureEngine {
           return Decision("garbage","ignored_garbage","garbage_model");
         }
         if(!pptDirection(f.raw))return Decision(direction(f.raw),"conflict","mode_filter");
-        if((geometric && geometric!=f.raw)||(electrode && electrode!=f.raw))
+        if((geometric && geometric!=f.raw)||(recentSD && recentSD!=f.raw))
           return Decision(direction(f.raw),"conflict","opposite_path");
         if(geometric==f.raw)return page(f.raw,"ppt_confirmed",now);
-        if(electrode==f.raw && !f.clipped)return page(f.raw,"ppt_sd",now);
+        if(recentSD==f.raw && !f.clipped)return page(f.raw,"ppt_sd",now);
+        if(tracking && now-lastPoint<=Tune::maxGapMs && shortStroke(f.raw))
+          return page(f.raw,"ppt_short",now);
         if(Tune::pptChipFallback)return page(f.raw,"ppt_chip",now);
         return Decision(direction(f.raw),"conflict","missing_path");
       }
