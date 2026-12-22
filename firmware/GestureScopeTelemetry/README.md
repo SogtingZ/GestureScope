@@ -1,4 +1,4 @@
-# Gesture Scope 0.3.7 · Arduino 固件与调参说明
+# Gesture Scope 0.3.8 · Arduino 固件与调参说明
 
 适配本组 Arduino Nano ESP32（ESP32-S3）与 MGC3130。解压后保留整个 `GestureScopeTelemetry` 目录，Arduino IDE 打开同名的 `.ino` 文件即可。手势判定运行在板上，电脑上的网页负责观测、标注和分析。默认只预览动作。
 
@@ -6,9 +6,9 @@
 
 推荐网页上的校准联合、PPT 预设。校准只在启动时运行且必须空场。先用 Request_Message 读取全部原始 AFE 值（0x50–0x54，南西北东中）。对偏离 CIC 中点的通道粗扫原值附近匹配参数并细调，并从原始 CIC 读数比较。原值读取失败时跳过；写入或采样失败则恢复。无永久参数写入。手工指定 afeMatch 数组时使用 0..255，-1 表示保留原值。
 
-SD 与 CIC 通过 0x91 的 bit12 和 bit11 输出，按 S/W/N/E/C 五路 float32 解码。CIC 遵照协议加 32000。输入信号是否削顶由系统状态标志决定。不要把电极推测当作已标定 XYZ。在 Tuning.h 中可调 i2cClock（默认 400 kHz）、positionAlpha、electrodeMin、electrodeCross、pptTravel、pptVertical、pptChipFallback、pptCooldownMs、pptSwapAxes、pptInvertX、pptInvertY。0.3.7 默认关闭单独芯片候选的翻页，要求有效 XYZ 或 SD 确认；纯轨迹翻页须双重证据并离场。PPT 预设关闭低功耗接近，开启触摸与画圈，仅划动可以翻页。HID 仍阻止削顶输出。校准联合和 PPT 都默认启用空场匹配，但原始观测模式保持手势/触摸功能。
+SD 与 CIC 通过 0x91 的 bit12 和 bit11 输出，按 S/W/N/E/C 五路 float32 解码。CIC 遵照协议加 32000。输入信号是否削顶由系统状态标志决定。不要把电极推测当作已标定 XYZ。在 Tuning.h 中可调 i2cClock（默认 400 kHz）、positionAlpha、electrodeMin、electrodeCross、pptTravel、pptVertical、pptChipFallback、pptCooldownMs、pptSwapAxes、pptInvertX、pptInvertY。0.3.8 默认关闭单独芯片候选的翻页，要求有效 XYZ 或 SD 确认；纯轨迹翻页须双重证据并离场。PPT 预设关闭低功耗接近，开启触摸与画圈，仅划动可以翻页。HID 仍阻止削顶输出。校准联合和 PPT 都默认启用空场匹配，但原始观测模式保持手势/触摸功能。
 
-## 0.3.7 如何区分识别和输出
+## 0.3.8 如何区分识别和输出
 
 原始码 1 表示芯片拒识，2 至 7 分别对应四向划动和两种画圈。纯观测保留削顶标志并分析有效轨迹，不发送键鼠。启用 HID 时削顶会阻止输出。DSP 暂停和恢复期内的事件保留原始分类，quality_blocked 的动作码始终为 0。纯观测时轨迹不足会标为 chip_only，动作码也为 0。请勿将候选当作确认动作。划动验证采用最近 580 毫秒内最多 128 点的滚动窗口，断流后重新积累。板卡从开机起分别统计匹配、有效定位和削顶帧数，上传前后比较时要留意复位。
 

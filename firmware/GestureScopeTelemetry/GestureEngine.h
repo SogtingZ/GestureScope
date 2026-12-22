@@ -185,6 +185,23 @@ class GestureEngine {
     ++count;
   }
   static bool interior(int v){return v>128 && v<65407;}
+  // A rejected symbol alone never turns a page. Require a recent, continuous
+  // interior X segment and independent directional electrode timing.
+  bool timedTravel(uint8_t code,uint32_t now) const {
+    if(!tracking || count<2 || now-lastPoint>200)return false;
+    int travel=0;
+    for(unsigned j=0;j<count;j++){
+      const auto &p=history[(head+count-1-j)%capacity];
+      if(!interior(p.x) || now-p.time>400)break;
+      if(!j)continue;
+      const auto &next=history[(head+count-j)%capacity];
+      travel+=mag(next.x-p.x);
+      int dx=code==2?px-p.x:p.x-px;
+      const int minimum=j==1?6000:4200;
+      if(lastPoint-p.time>=35 && dx>=minimum && 10*dx>=8*travel && mag(py-p.y)*2<=dx)return true;
+    }
+    return false;
+  }
   uint8_t recentSD=0;
   uint32_t sdTime=0;
   // Only corroborate an explicit chip flick. A pinned perpendicular
@@ -338,6 +355,10 @@ class GestureEngine {
         pptPending=0;
         if(f.raw==1){
           if(pptDirection(geometric) && electrode==geometric)return page(geometric,"ppt_path_recovery",now);
+          uint8_t timed=horizontalTiming(now);
+          if(timed && (!geometric || geometric==timed) &&
+             (!recentSD || recentSD>=4 || recentSD==timed) && timedTravel(timed,now))
+            return page(timed,"ppt_timed_recovery",now);
           return Decision("garbage","ignored_garbage","garbage_model");
         }
         if(!pptDirection(f.raw))return Decision(direction(f.raw),"conflict","mode_filter");

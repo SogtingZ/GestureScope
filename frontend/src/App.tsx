@@ -202,7 +202,7 @@ export default function App() {
         </nav>
         <div className="sidebar-bottom"><a className="help" href="/guide.pdf" target="_blank" rel="noopener"><BookOpen size={17}/>组员使用指南</a>
           <div className={`ws-state ${wsConnected ? 'online' : ''}`}><i /><span>{wsConnected ? '本地后台在线' : '正在重连后台'}</span></div>
-          <span className="version">v0.3.7 · 本地存储</span>
+          <span className="version">v0.3.8 · 本地存储</span>
         </div>
       </aside>
 

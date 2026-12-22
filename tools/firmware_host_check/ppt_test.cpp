@@ -71,4 +71,27 @@ int main(){
       assert(result.action==((mode==0 && i==6)?1:0));
     }
   }
+
+  // Rejected chip symbol plus timed movement. Avoid pinned, contradictory,
+  // single-point, clipped, stale and strong vertical signals.
+  for(int mode=0;mode<10;mode++){
+    GestureEngine g;
+    float w[]={10,35,90,50,15,10,10};
+    float e[]={30,55,110,190,125,40,30};
+    for(int i=0;i<7;i++){
+      auto f=sample(50*i,i==6?1:0,mode==5 && i==6);
+      f.sdValid=true; f.sd[1]=mode==1?e[i]:w[i];f.sd[3]=mode==1?w[i]:e[i];
+      f.valid=mode==6?i<2:i>=5;
+      f.x=30000+(i-5)*(mode==1||mode==2?-7000:7000);f.y=65533;
+      if(mode==8)f.x=30000+(i-5)*5000;
+      if(mode==9)f.y=30000+(i-5)*6000;
+      if(mode==3)f.x=65533;
+      if(mode==4)f.valid=i==6;
+      if(mode==7){f.sd[0]=w[i];f.sd[2]=e[i];}
+      auto d=g.observe(f);
+      if(i==6 && mode<2){
+        assert(d.action==mode+1 && !strcmp(d.reason,"ppt_timed_recovery"));
+      }else assert(!d.action);
+    }
+  }
 }
