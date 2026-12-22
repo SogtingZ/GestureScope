@@ -2,7 +2,7 @@
 
 面向 **MGC3130 + Arduino Nano ESP32 + Windows** 的本地手势遥测观测台。它把“传感器原始事件、位置有效性、固件策略镜像、真实键鼠结果”分开显示，帮助实验员判断数据在哪一层消失。
 
-[组员获取、更新和提交改动](docs/TEAM_SYNC.md) · [在 GitHub Codespaces 中打开](https://codespaces.new/SogtingZ/GestureScope) · [0.3.6 组员上手与排错](docs/START_031.md) · [旧版图文手册](frontend/public/guide.pdf) · [固件说明](firmware/GestureScopeTelemetry/README.md)
+[组员获取、更新和提交改动](docs/TEAM_SYNC.md) · [在 GitHub Codespaces 中打开](https://codespaces.new/SogtingZ/GestureScope) · [0.3.7 组员上手与排错](docs/START_031.md) · [旧版图文手册](frontend/public/guide.pdf) · [固件说明](firmware/GestureScopeTelemetry/README.md)
 
 ![实时观测模拟](docs/guide/live.png)
 
@@ -12,7 +12,7 @@
 
 编辑后在终端运行 `npm run build --prefix frontend` 更新网页，刷新浏览器。Python 修改需重启服务。未自动启动时执行 `bash tools/start_cloud.sh`，日志见 `.data/cloud.log`。使用源代码管理面板提交并同步到 GitHub，云端临时修改不会自动形成提交。
 
-## 0.3.6 使用入口
+## 0.3.7 使用入口
 
 **首次上板请看[新版烧录、代码助手与排错步骤](docs/START_031.md)**。以下 PDF 和截图保留 0.3.0 的基础操作，预设和识别策略以新版为准。
 

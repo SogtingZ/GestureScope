@@ -58,4 +58,17 @@ int main(){
   assert(!t.action && !strcmp(t.id,"tap"));
   auto circle=rail.observe(sample(240,6));
   assert(!circle.action && !strcmp(circle.id,"circle_cw"));
+
+  for(int mode=0;mode<4;mode++){
+    GestureEngine timing;
+    float w[]={10,35,90,50,15,10,10};
+    float e[]={30,55,110,190,125,40,30};
+    for(int i=0;i<7;i++){
+      auto f=sample(50*i,i==6?(mode==1?3:2):0);
+      f.sdValid=true;f.sd[1]=w[i];f.sd[3]=mode==2?2*w[i]:e[i];
+      if(mode==3){f.sd[0]=w[i];f.sd[2]=e[i];}
+      auto result=timing.observe(f);
+      assert(result.action==((mode==0 && i==6)?1:0));
+    }
+  }
 }

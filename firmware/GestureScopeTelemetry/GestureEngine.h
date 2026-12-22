@@ -84,6 +84,41 @@ class GestureEngine {
     }
     return 0;
   }
+  // Compare baseline-subtracted time centroids. Unequal channel gains
+  // cancel in each centroid, so a physical crossing need not cross zero.
+  uint8_t horizontalTiming(uint32_t now) const {
+    unsigned start=0;
+    auto point=[&](unsigned j)->const ElectrodePoint&{
+      return electrodeHistory[(electrodeHead+j)%128];
+    };
+    while(start<electrodeCount && now-point(start).t>400)++start;
+    if(electrodeCount-start<5 || now-point(start).t<100)return 0;
+    float low[4]={},high[4]={},mass[2]={},moment[2]={};
+    for(unsigned j=start;j<electrodeCount;j++){
+      const auto &p=point(j);
+      const float v[]={p.w,p.e,p.s,p.n};
+      for(int i=0;i<4;i++){
+        if(j==start || v[i]<low[i])low[i]=v[i];
+        if(j==start || v[i]>high[i])high[i]=v[i];
+      }
+    }
+    float w=high[0]-low[0],e=high[1]-low[1];
+    if(w<30 || e<30)return 0;
+    // Two strong vertical channels make the axis ambiguous.
+    float weaker=(w<e?w:e);
+    if(high[2]-low[2]>0.5f*weaker && high[3]-low[3]>0.5f*weaker)return 0;
+    for(unsigned j=start;j<electrodeCount;j++){
+      const auto &p=point(j);
+      const float v[]={p.w,p.e};
+      for(int i=0;i<2;i++){
+        float weight=v[i]-low[i];
+        mass[i]+=weight;moment[i]+=weight*(now-p.t);
+      }
+    }
+    if(mass[0]<1.25f*w || mass[1]<1.25f*e)return 0;
+    float delayMs=moment[0]/mass[0]-moment[1]/mass[1];
+    return delayMs>=10?2:delayMs<=-10?3:0;
+  }
   static bool pptDirection(uint8_t raw){
     return raw==2||raw==3||(Tune::pptVertical&&(raw==4||raw==5));
   }
@@ -306,6 +341,9 @@ class GestureEngine {
           return Decision("garbage","ignored_garbage","garbage_model");
         }
         if(!pptDirection(f.raw))return Decision(direction(f.raw),"conflict","mode_filter");
+        if(f.raw<=3 && (!geometric || geometric==f.raw) &&
+           (!recentSD || recentSD>=4) && horizontalTiming(now)==f.raw)
+          return page(f.raw,"ppt_timing",now);
         if((geometric && geometric!=f.raw)||(recentSD && recentSD!=f.raw))
           return Decision(direction(f.raw),"conflict","opposite_path");
         if(geometric==f.raw)return page(f.raw,"ppt_confirmed",now);
