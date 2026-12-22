@@ -333,7 +333,13 @@ static void updatePositionFilter(const TelemetryMGC3130::FrameDiagnostics &d,uin
   }
   for(int i=0;i<3;i++){
     if(!filterReady||now-lastFilterTime>Tune::maxGapMs)smooth[i]=xyz[i];
-    else smooth[i]+=Tune::positionAlpha*(xyz[i]-smooth[i]);
+    else {
+      // Longer averaging for small fluctuations, fast tracking during movement.
+      const float delta=xyz[i]-smooth[i];
+      const float magnitude=delta<0 ? -delta : delta;
+      const float response=magnitude>=1200 ? 1.0f : 0.15f+0.85f*magnitude/1200;
+      smooth[i]+=Tune::positionAlpha*response*delta;
+    }
   }
   lastFilterTime=now;filterReady=true;
 }

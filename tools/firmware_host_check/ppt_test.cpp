@@ -1,10 +1,51 @@
 #include "GestureEngine.h"
 #include <cassert>
+#include <cmath>
+#include <initializer_list>
 #include <cstring>
 Observation sample(uint32_t t, uint8_t raw=0, bool clipped=false){
   return Observation{t,raw,0,false,true,clipped,false,0,0,0,false,{}};
 }
 int main(){
+  for(int sign : {-1,1}){
+    GestureEngine loop;
+    int hits=0;
+    for(int i=0;i<=20;i++){
+      auto f=sample(i*50);
+      f.sdValid=true;
+      float angle=sign*i*0.314159f;
+      f.sd[0]=100-30*sin(angle);
+      f.sd[2]=100+30*sin(angle);
+      f.sd[1]=100-30*cos(angle);
+      f.sd[3]=100+30*cos(angle);
+      f.sd[4]=150;
+      auto result=loop.observe(f);
+      if(result.id){
+        assert(!result.action && !strcmp(result.id,sign<0?"circle_cw":"circle_ccw"));
+        ++hits;
+      }
+    }
+    assert(hits==1);
+  }
+  for(int presses=1;presses<=2;presses++){
+    GestureEngine clicks;
+    for(int i=0;i<=17;i++){
+      auto f=sample(1000+i*50);
+      f.sdValid=f.valid=true;
+      bool down=i==1 || (presses==2 && i==6);
+      f.z=down?0:12000;
+      f.sd[1]=down?250:70;
+      f.sd[4]=down?550:210;
+      f.sd[3]=down?950:280;
+      auto delayed=clicks.tick(f.now);
+      auto result=clicks.observe(f);
+      assert(!result.action && !delayed.action);
+      if(i==16 && presses==1)assert(delayed.id && !strcmp(delayed.id,"tap"));
+      else assert(!delayed.id);
+      if(i==7 && presses==2)assert(result.id && !strcmp(result.id,"double_tap"));
+      else assert(!result.id);
+    }
+  }
   GestureEngine e;
   auto first=e.observe(sample(0,2));
   assert(first.action==0 && !strcmp(first.reason,"missing_path"));

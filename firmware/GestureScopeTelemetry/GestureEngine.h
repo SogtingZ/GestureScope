@@ -245,13 +245,118 @@ class GestureEngine {
     tracking=arrived=held=holdReady=overlap=multiDone=motionAllowed=false;
     count=0;pendingSwipe=0;
   }
+  // Preview only. Keep these histories separate from keyboard motion evidence.
+  struct LoopPoint { uint32_t time; float x,y; };
+  LoopPoint loop[48];
+  int loopSize=0;
+  bool pressing=false, armed=false, previewPending=false;
+  uint32_t downAt=0, releasedAt=0, lastPreviewFrame=0;
+  float peak=0;
+  uint32_t aboveAt=0;
+  int depth=0, pressX=0;
+  static constexpr uint32_t previewDoubleMs=660;
+
+  uint8_t circlePreview(const Observation &f){
+    const float *sd=f.sd;
+    const float horizontal=sd[3]+sd[1], vertical=sd[2]+sd[0];
+    if(horizontal<60 || vertical<45 || sd[4]<20){
+      loopSize=0;
+      return 0;
+    }
+    if(loopSize && f.now-loop[loopSize-1].time<35)return 0;
+    if(loopSize==48){
+      for(int i=1;i<48;i++)loop[i-1]=loop[i];
+      --loopSize;
+    }
+    // Normalize opposite pairs so hand height has less influence on rotation.
+    LoopPoint end={f.now,(sd[3]-sd[1])/horizontal,(sd[2]-sd[0])/vertical};
+    loop[loopSize++]=end;
+    float left=end.x,right=end.x,bottom=end.y,top=end.y,area=0,travel=0;
+    for(int i=loopSize-2;i>=0;i--){
+      const LoopPoint &a=loop[i], &b=loop[i+1];
+      const uint32_t age=f.now-a.time;
+      if(age>1700)break;
+      if(a.x<left)left=a.x;
+      if(a.x>right)right=a.x;
+      if(a.y<bottom)bottom=a.y;
+      if(a.y>top)top=a.y;
+      const float dx=a.x-end.x,dy=a.y-end.y;
+      const float cross=dx*(b.y-end.y)-dy*(b.x-end.x);
+      area+=cross;
+      travel+=cross<0?-cross:cross;
+      const float w=right-left,h=top-bottom;
+      if(age<560 || w<0.14f || h<0.18f || dx*dx/(w*w)+dy*dy/(h*h)>0.10f)continue;
+      const float size=area<0?-area:area;
+      if(size>1.12f*w*h && size>0.84f*travel){
+        loopSize=0;
+        return area<0?6:7;
+      }
+    }
+    return 0;
+  }
+
+  Decision preview(const Observation &f){
+    if(f.now-lastPreviewFrame>Tune::maxGapMs || !f.sdValid || f.touch || f.raw==6 || f.raw==7){
+      loopSize=0;
+      aboveAt=0;
+      pressing=armed=previewPending=false;
+    }
+    lastPreviewFrame=f.now;
+    if(!f.sdValid || f.touch || f.raw==6 || f.raw==7)return Decision();
+    const float center=f.sd[4];
+    if(f.valid && armed && f.z<8500 && center>135 && f.sd[3]>255 &&
+       f.sd[1]>145 && aboveAt && (f.now-aboveAt<220 || (center>400 && f.z<1800))){
+      armed=false;
+      pressing=true;
+      downAt=f.now;
+      peak=center;
+      depth=f.z;
+      pressX=f.x;
+      loopSize=0;
+    }
+    if(f.raw>=1 && f.raw<=5 && !pressing)previewPending=false;
+    if(pressing){
+      if(f.valid && f.z<depth)depth=f.z;
+      if(center>peak)peak=center;
+      if(f.now-downAt>280)pressing=false;
+      else if(center<peak*0.70f && (!f.valid || f.z>depth+4800)){
+        pressing=false;
+        armed=true;
+        aboveAt=f.now;
+        if(f.now-downAt<35 || !f.valid || mag(f.x-pressX)>3800)return Decision();
+        if(previewPending && f.now-releasedAt>=Tune::tapDebounceMs){
+          previewPending=false;
+          return Decision("double_tap","recognized","sd_double");
+        }
+        releasedAt=f.now;
+        previewPending=true;
+        return Decision(nullptr,"","",0,true);
+      }
+      return Decision();
+    }
+    if(!f.valid || f.z>9500 || (center<300 && f.z>5000 && f.sd[3]<240)){
+      aboveAt=f.now;
+      armed=true;
+    }
+    if(!previewPending){
+      uint8_t rotation=circlePreview(f);
+      if(rotation)return Decision(direction(rotation),"recognized","sd_loop");
+    }
+    return Decision();
+  }
+
  public:
   int dx=0,dy=0;
   bool following() const { return held && Tune::pointer && Tune::mode!=1; }
-  bool pendingClick() const { return waitingPad!=0; }
+  bool pendingClick() const { return waitingPad!=0 || previewPending; }
   // Called even when the chip sends no new frame. No delay() in the click timer.
   Decision tick(uint32_t now) {
     if(tracking && now-lastPoint>=Tune::leaveMs)leave();
+    if(previewPending && now-lastPreviewFrame>Tune::maxGapMs)previewPending=false;
+    if(previewPending && now-releasedAt>=previewDoubleMs){
+      previewPending=false;
+      return Decision("tap","recognized","sd_tap");
+    }
     if(waitingPad && now-tapTime>=Tune::doubleMs){
       waitingPad=0;hadTap=true;lastTapResult=now;
       return allow("tap",7,"tap_confirmed",now);
@@ -270,6 +375,9 @@ class GestureEngine {
     if(!good){recovering=true;lastBad=now;}
     if(recovering && now-lastBad>=Tune::recoveryMs)recovering=false;
     if(!good || recovering){
+      loopSize=0;
+      aboveAt=0;
+      pressing=armed=previewPending=false;
       bool cancelled=waitingPad!=0;
       waitingPad=0; leave();
       // Preserve what the chip reported. Quality controls output, never the raw label.
@@ -336,6 +444,8 @@ class GestureEngine {
     }
     const uint8_t geometric = tracking && now-lastPoint<=Tune::maxGapMs ? stroke() : 0;
     if(Tune::mode==1){
+      Decision extra=preview(f);
+      if(extra.id || extra.pending)return extra;
       if(f.touch || (f.raw>=6 && f.raw<=7)){
         recentSD=pptPending=electrodeCount=count=0;tracking=false;
         if(doubles||taps)return Decision(doubles?"double_tap":"tap","recognized","ppt_preview");
