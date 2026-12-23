@@ -551,20 +551,23 @@ static bool collectCic(float (&mean)[5]){
   return true;
 }
 static float afeDistance(float value){return value>32000?value-32000:32000-value;}
-static bool tuneAfeEmptyField(uint32_t now){
-  if(!Tune::afeAutoTune)return true;
+static bool writeAfe(int channel,int value){
+  for(int attempt=0;attempt<3;attempt++){
+    if(sensor.setSignalMatching(channel,uint8_t(value))==0)return true;
+    delay(60);
+  }
+  return false;
+}
+
+static bool matchAfe(uint32_t now){
+
   int original[5];
   for(int channel=0;channel<5;channel++){
     original[channel]=sensor.readSignalMatching(channel);
-    if(original[channel]<0){
-      sendInit("afe_auto","skipped",1,-1,"模块不支持读回 AFE 参数，保留原值",now);return true;
-    }
+    if(original[channel]<0)return false;
   }
   for(int i=0;i<5;i++)afeApplied[i]=original[i];
   float before[5];
-  if(!collectCic(before)){
-    sendInit("afe_auto","skipped",1,-1,"没有 CIC 数据，保留 AFE 原值",now);return true;
-  }
   bool restore=false;
   for(int channel=0;channel<5 && !restore;channel++){
     if(!collectCic(before)){restore=true;break;}
@@ -574,7 +577,7 @@ static bool tuneAfeEmptyField(uint32_t now){
     for(int delta:offsets){
       int candidate=original[channel]+delta;
       if(candidate<0||candidate>255)continue;
-      if(sensor.setSignalMatching(channel,uint8_t(candidate))!=0){restore=true;break;}
+      if(!writeAfe(channel,candidate)){restore=true;break;}
       delay(40);
       float current[5];
       if(!collectCic(current)){restore=true;break;}
@@ -587,28 +590,45 @@ static bool tuneAfeEmptyField(uint32_t now){
       for(int delta: refine){
         int candidate=(delta>=-2 && delta<=2?best:coarse)+delta;
         if(candidate<0||candidate>255)continue;
-        if(sensor.setSignalMatching(channel,uint8_t(candidate))!=0){restore=true;break;}
+        if(!writeAfe(channel,candidate)){restore=true;break;}
         delay(40);float current[5];
         if(!collectCic(current)){restore=true;break;}
         float score=afeDistance(current[channel]);
         if(score+120<bestScore){best=candidate;bestScore=score;}
       }
     }
-    if(!restore && sensor.setSignalMatching(channel,uint8_t(best))!=0)restore=true;
+    if(!restore && !writeAfe(channel,best))restore=true;
     if(!restore){
       afeApplied[channel]=best;
       String msg=String("AFE 通道 ")+String(channel)+" 原值 "+String(original[channel])+" 试验值 "+String(best);
       sendInit("afe_channel", "ok", channel+1,best,msg,now);
     }
   }
-  if(restore){
-    bool restored=true;
-    for(int i=0;i<5;i++){restored &= sensor.setSignalMatching(i,uint8_t(original[i]))==0;afeApplied[i]=original[i];}
-    sendInit("afe_auto",restored?"skipped":"failed",1,-1,restored?"试验未完成，已恢复原值":"AFE 原值恢复失败，请断电复位",now);
-    return restored;
+  // Validate the settled signal, including channels skipped by the search.
+  delay(80);
+  bool healthy=!restore && collectCic(before);
+  for(int i=0;i<5 && healthy;i++)healthy=afeDistance(before[i])<12000;
+  if(healthy)return true;
+  for(int i=0;i<5;i++){
+    afeApplied[i]=writeAfe(i,original[i])?original[i]:-1;
   }
-  sendInit("afe_auto","ok",1,0,"空场 CIC 匹配试验完成，随后重新校准",now);
-  return true;
+  return false;
+}
+
+static bool tuneAfeEmptyField(uint32_t now){
+  if(!Tune::afeAutoTune)return true;
+  for(int attempt=1;attempt<=3;attempt++){
+    if(matchAfe(now)){
+      sendInit("afe_auto","ok",attempt,0,"五路空场 CIC 已通过匹配检查",now);
+      return true;
+    }
+    if(attempt<3){
+      sendInit("afe_auto","retrying",attempt,-1,"AFE 读写或空场检查异常，移开手后自动重试",now);
+      delay(400);
+    }
+  }
+  sendInit("afe_auto","failed",3,-1,"AFE 匹配未通过，请保持空场并重新上电",now);
+  return false;
 }
 
 void gestureScopeSetup() {

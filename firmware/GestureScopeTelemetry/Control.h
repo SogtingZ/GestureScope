@@ -33,6 +33,8 @@ struct DemoMotion {
   bool tracking=false;
   float x=0,y=0,anchorX=0,anchorY=0;
   uint32_t updated=0,reported=0;
+  int previousZ=0;
+  float depthSpeed=0;
   int dx=0,dy=0;
 
   static float limit(float value,float range){
@@ -63,6 +65,8 @@ struct DemoMotion {
     const uint32_t dt=f.now-updated;
     updated=f.now;
     if(!valid || dt>Tune::maxGapMs){
+      previousZ=f.z;
+      depthSpeed=0;
       x=anchorX=targetX;
       y=anchorY=targetY;
       valid=true;
@@ -70,13 +74,27 @@ struct DemoMotion {
       reported=f.now;
       return;
     }
+    if(!dt)return;
+    // Height changes distort both planar axes. Attenuate the transient
+    // before it reaches the canvas, and re-anchor the relative mouse.
+    const float zRate=magnitude(f.z-previousZ)/dt;
+    previousZ=f.z;
+    depthSpeed+=(zRate-depthSpeed)*dt/(32.0f+dt);
+    const float lift=limit(depthSpeed/130.0f,1.0f);
     const float offsetX=targetX-x,offsetY=targetY-y;
     const float distance=magnitude(offsetX)+magnitude(offsetY);
-    const float tau=85.0f-60.0f*limit(distance/0.09f,1.0f);
-    const float alpha=dt/(dt+tau);
+    const float moving=limit(distance/0.065f,1.0f);
+    const float tau=100.0f-82.0f*moving;
+    const float alpha=(1.0f-0.88f*lift*lift)*dt/(dt+tau);
     const float step=(demo==Demo::Draw?0.0022f:0.003f)*dt;
-    x+=limit(alpha*offsetX,step);
-    y+=limit(alpha*offsetY,step);
+    x+=limit(alpha*(offsetX-limit(offsetX,0.002f)),step);
+    y+=limit(alpha*(offsetY-limit(offsetY,0.003f)),step);
+    if(demo==Demo::Draw)return;
+    if(depthSpeed>85){
+      tracking=false;
+      reported=f.now;
+      return;
+    }
     if(f.now-reported<16)return;
     const uint32_t elapsed=f.now-reported;
     reported=f.now;
@@ -89,7 +107,7 @@ struct DemoMotion {
     // A small dead band absorbs tremor. Keep fractional travel for slow movement.
     const float vx=x-anchorX,vy=y-anchorY;
     const float speed=(magnitude(vx)+magnitude(vy))/elapsed;
-    const float gain=440+580*limit(speed/0.0018f,1.0f);
+    const float gain=340+820*limit(speed/0.0015f,1.0f);
     const float cap=limit(elapsed*1.25f,42);
     dx=int(limit((vx-limit(vx,0.0035f))*gain,cap));
     dy=int(limit((vy-limit(vy,0.0045f))*gain*0.72f,cap));

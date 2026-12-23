@@ -46,6 +46,31 @@ int main(){
       else assert(!result.id);
     }
   }
+  // A weak first pulse misses the east threshold. A stronger second pulse
+  // must pair with it without a second delayed single-click event.
+  for(int scenario=0;scenario<4;scenario++){
+    GestureEngine clicks;
+    int singles=0,doubles=0;
+    for(int i=0;i<30;i++){
+      auto f=sample(1000+i*50);
+      f.sdValid=f.valid=true;
+      const bool weak=i==2 || i==3;
+      const bool strong=scenario==1 && (i==10 || i==11);
+      f.z=strong?1000:weak?8100:22000;
+      f.x=scenario==2 && i>=4?43000:30000;
+      f.y=14000;
+      f.clipped=scenario==3 && i==3;
+      f.sd[1]=weak?270:strong?390:50;
+      f.sd[3]=weak?236:strong?500:60;
+      f.sd[4]=weak?136:strong?250:65;
+      for(auto result:{clicks.tick(f.now),clicks.observe(f)}){
+        if(result.id && !strcmp(result.id,"tap"))++singles;
+        if(result.id && !strcmp(result.id,"double_tap"))++doubles;
+      }
+    }
+    assert(singles==(scenario==0));
+    assert(doubles==(scenario==1));
+  }
   GestureEngine e;
   auto first=e.observe(sample(0,2));
   assert(first.action==0 && !strcmp(first.reason,"missing_path"));

@@ -257,6 +257,53 @@ class GestureEngine {
   bool steadyPress=false;
   static constexpr uint32_t previewDoubleMs=660;
 
+  // Independent Z pulse history. Never consume a frame before the existing
+  // direction, loop and touch classifiers have made their decision.
+  struct DepthPulse {
+    uint32_t highAt=0, start=0;
+    int low=0, x=0, y=0, entryX=0, entryY=0;
+    float center=0;
+    bool active=false;
+
+    bool update(const Observation &f){
+      if(!f.valid || !f.sdValid || f.touch || f.raw || f.clipped || !f.running){
+        active=false;
+        highAt=0;
+        return false;
+      }
+      if(!active){
+        if(f.z>=17000)highAt=f.now;
+        if(!highAt || f.now-highAt>230 || f.z>10500 || f.sd[4]<100 ||
+           f.sd[1]+f.sd[3]<320 || f.sd[1]<90 || f.sd[3]<90)return false;
+        active=true;
+        start=f.now;
+        highAt=0;
+        low=f.z;
+        entryX=x=f.x;
+        entryY=y=f.y;
+        center=f.sd[4];
+        return false;
+      }
+      if(mag(f.x-entryX)>6000 || mag(f.y-entryY)>14000){
+        active=false;
+        return false;
+      }
+      if(f.z<low){
+        low=f.z;
+        x=f.x;
+        y=f.y;
+      }
+      if(f.sd[4]>center)center=f.sd[4];
+      if(f.now-start>450){active=false;return false;}
+      if(f.z-low<6000 || f.sd[4]>center*0.82f)return false;
+      active=false;
+      if(f.z>=17000)highAt=f.now;
+      return f.now-start>=35 && low<9500 && mag(f.x-x)<3200 && mag(f.y-y)<9000;
+    }
+  } pulse;
+  bool depthPending=false, paired=false;
+  uint32_t depthAt=0;
+
   uint8_t circlePreview(const Observation &f){
     const float *sd=f.sd;
     const float horizontal=sd[3]+sd[1], vertical=sd[2]+sd[0];
@@ -328,7 +375,7 @@ class GestureEngine {
         pressing=false;
         armed=false;
         if(f.now-downAt<35 || !f.valid || mag(f.x-pressX)>3800)return Decision();
-        if(previewPending && f.now-releasedAt>=Tune::tapDebounceMs){
+        if(previewPending && !paired && f.now-releasedAt>=Tune::tapDebounceMs){
           previewPending=false;
           return Decision("double_tap","recognized","sd_double");
         }
@@ -352,14 +399,19 @@ class GestureEngine {
  public:
   int dx=0,dy=0;
   bool following() const { return held && Tune::pointer && Tune::mode!=1; }
-  bool pendingClick() const { return waitingPad!=0 || previewPending; }
+  bool pendingClick() const { return waitingPad!=0 || (previewPending && !paired) || depthPending; }
   // Called even when the chip sends no new frame. No delay() in the click timer.
   Decision tick(uint32_t now) {
     if(tracking && now-lastPoint>=Tune::leaveMs)leave();
-    if(previewPending && now-lastPreviewFrame>Tune::maxGapMs)previewPending=false;
+    if(now-lastPreviewFrame>Tune::maxGapMs)previewPending=depthPending=paired=false;
     if(previewPending && now-releasedAt>=previewDoubleMs){
       previewPending=false;
-      return Decision("tap","recognized","sd_tap");
+      if(!paired)return Decision("tap","recognized","sd_tap");
+      paired=false;
+    }
+    if(depthPending && now-depthAt>=previewDoubleMs){
+      depthPending=false;
+      return Decision("tap","recognized","z_tap");
     }
     if(waitingPad && now-tapTime>=Tune::doubleMs){
       waitingPad=0;hadTap=true;lastTapResult=now;
@@ -368,6 +420,47 @@ class GestureEngine {
     return Decision();
   }
   Decision observe(const Observation &f) {
+    if(Tune::mode!=1)return classify(f);
+    if(f.now-lastPreviewFrame>Tune::maxGapMs){
+      pulse=DepthPulse();
+      depthPending=paired=false;
+    }
+    const bool released=pulse.update(f);
+    Decision primary=classify(f);
+    if(!previewPending)paired=false;
+    if(primary.id || recovering || f.touch || (f.raw>=2 && f.raw<=7)){
+      pulse=DepthPulse();
+      depthPending=false;
+      return primary;
+    }
+    if(primary.pending)pulse=DepthPulse();
+    if(!primary.pending && (!released || pressing))return primary;
+
+    // Preserve the original pending window used by loop recognition. Only
+    // suppress its delayed click when the two detectors have already paired.
+    if(depthPending){
+      depthPending=false;
+      if(f.now-depthAt>=Tune::tapDebounceMs){
+        paired=primary.pending;
+        return Decision("double_tap","recognized","z_double");
+      }
+    }
+    if(primary.pending){
+      paired=false;
+      return primary;
+    }
+    if(previewPending){
+      if(paired || f.now-releasedAt<Tune::tapDebounceMs)return primary;
+      paired=true;
+      return Decision("double_tap","recognized","z_double");
+    }
+    depthAt=f.now;
+    depthPending=true;
+    return Decision(nullptr,"","",0,true);
+  }
+
+ private:
+  Decision classify(const Observation &f) {
     dx=dy=0;
     const uint32_t now=f.now;
     const bool newGesture=f.raw && f.raw!=lastRaw;
