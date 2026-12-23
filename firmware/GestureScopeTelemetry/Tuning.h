@@ -46,7 +46,7 @@ constexpr int holdRadius = 2100;           // 悬停容差，XYZ 未标定计数
 constexpr int deadZone = 135;              // 鼠标抖动死区
 constexpr int countsPerPixel = 72;         // 增大时鼠标变慢
 constexpr int maxStep = 20;                // 单次鼠标最大位移
-constexpr int wheelStep = 3;               // 每次画圈的滚轮步数
+constexpr int wheelStep = 6;               // 每次画圈的滚轮步数
 constexpr bool pointer = true;             // 只测 PPT 可设 false，悬停只记录
 constexpr bool rejectClipping = GESTURE_SCOPE_HID != 0;      // 信号削顶时禁止键鼠输出
 constexpr bool directionGuard = true;      // 仅当轨迹强烈矛盾时拦截原生划动

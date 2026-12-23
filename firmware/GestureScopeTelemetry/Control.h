@@ -21,6 +21,7 @@ static uint8_t mappedAction(const Decision &event){
     case Demo::Volume: return rotating?(clockwise?13:14):0;
     case Demo::Brightness: return rotating?(clockwise?15:16):0;
     case Demo::Mouse:
+      if(rotating)return clockwise?5:6;
       if(!strcmp(event.id,"tap"))return 7;
       if(!strcmp(event.id,"double_tap"))return 8;
       return 0;
