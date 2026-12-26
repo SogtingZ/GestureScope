@@ -203,6 +203,7 @@ export default function App() {
           })}
         </nav>
         <div className="sidebar-bottom"><a className="help" href="/guide.pdf" target="_blank" rel="noopener"><BookOpen size={17}/>组员使用指南</a>
+          <a className="help" href="/workbench.html" target="_blank" rel="noopener"><RadioTower size={17}/>零依赖多芯片工作台</a>
           <div className={`ws-state ${wsConnected ? 'online' : ''}`}><i /><span>{wsConnected ? '本地后台在线' : '正在重连后台'}</span></div>
           <span className="version">v0.3.8 · 本地存储</span>
         </div>

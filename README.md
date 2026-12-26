@@ -2,6 +2,16 @@
 
 面向 **MGC3130 + Arduino Nano ESP32 + Windows** 的本地手势遥测观测台。它把“传感器原始事件、位置有效性、固件策略镜像、真实键鼠结果”分开显示，帮助实验员判断数据在哪一层消失。
 
+在线零依赖工作台：<https://sogtingz.github.io/GestureScope/>
+
+## 零依赖多芯片工作台
+
+项目根目录新增了 `GestureScope-Workbench.html`，同时提供同内容的 `index.html`。这是一份内嵌 CSS 和 JavaScript 的单文件网页，可以直接双击打开，不需要 Node.js、npm、Python、FastAPI 或 CDN。
+
+零依赖页面在保留实时观测、事件流、记录和导出思路的基础上，增加了芯片与开发板适配矩阵。内置 MGC3130、MGC3140、PAJ7620U2、APDS-9960、MPU6050 和通用 JSON 配置，开发板模板包含 Arduino Nano ESP32、ESP32 DevKitC、Raspberry Pi Pico、STM32 Nucleo 和 Adafruit nRF52840。
+
+可用功能包括内置模拟器、Web Serial 串口（浏览器支持时）、JSON/JSONL/CSV 文件回放、自定义配置 JSON、实时 XYZ/XY/原始通道曲线、事件流、链路检查以及 JSON/CSV 导出。页面数据只存于当前浏览器会话，原有 React + FastAPI 版本仍保留在 `frontend/`，两者可以并行使用。
+
 [组员获取、更新和提交改动](docs/TEAM_SYNC.md) · [在 GitHub Codespaces 中打开](https://codespaces.new/SogtingZ/GestureScope) · [0.3.8 组员上手与排错](docs/START_031.md) · [旧版图文手册](frontend/public/guide.pdf) · [固件说明](firmware/GestureScopeTelemetry/README.md)
 
 ![实时观测模拟](docs/guide/live.png)
